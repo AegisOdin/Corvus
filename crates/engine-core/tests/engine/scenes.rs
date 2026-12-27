@@ -322,9 +322,15 @@ fn saving_replaces_scenes_and_nothing_else() {
     assert_ne!(save(&mut engine, "replaced.scene"), first);
 
     let (save, path) = file("save", "precious.luau");
-    for precious in ["function update() end", ""] {
+    let no_scene = "not a scene, the first line has to be `corvus scene 1`";
+    let newer = "only `corvus scene 1` can be read, not `corvus scene 2`";
+    for (precious, problem) in [
+        ("function update() end", no_scene),
+        ("", no_scene),
+        ("corvus scene 2\nnext-id 1", newer),
+    ] {
         fs::write(&path, precious).unwrap();
-        let expected = "exists and is not a scene, so it was kept";
+        let expected = format!("{problem}, so the file was kept");
         let response = engine.respond(&save).to_string();
         assert_eq!(response, format!("!\tscene_error\t{path}: {expected}\n\n"));
         assert_eq!(fs::read_to_string(&path).unwrap(), precious);
@@ -334,6 +340,48 @@ fn saving_replaces_scenes_and_nothing_else() {
     let response = engine.respond(&save).to_string();
     let expected = "its folder does not exist";
     assert_eq!(response, format!("!\tscene_error\t{path}: {expected}\n\n"));
+}
+
+#[test]
+fn load_and_save_agree_on_what_is_a_scene() {
+    let mut engine = engine(&[]);
+    let (save, path) = file("save", "header.scene");
+    let mut accepts = |source: &[u8]| {
+        let loaded = !load(&mut engine, "header.scene", source).starts_with('!');
+        let saved = !engine.respond(&save).to_string().starts_with('!');
+        assert_ne!(saved, fs::read(&path).unwrap() == source);
+        [loaded, saved]
+    };
+    for header in [
+        "corvus scene 1\r",
+        "  corvus scene 1",
+        "\u{feff}corvus scene 1",
+        "\u{feff}\t\u{3000}corvus scene 1\u{a0} \r",
+        &format!("{:9999}corvus scene 1{:9999}", "", ""),
+    ] {
+        let source = format!("{header}\nnext-id 7");
+        assert_eq!(accepts(source.as_bytes()), [true, true], "{header:?}");
+    }
+    for header in [
+        b"corvus scene planning notes".as_slice(),
+        b"corvus scene 2",
+        b"corvus scene 10",
+        b"corvus scene 1 # notes",
+        b"corvus scene 1\xff",
+        b"corvus scene 1\rnotes",
+        b"corvus scene",
+        b"\ncorvus scene 1",
+        b"\xef\xbb\xbf\xef\xbb\xbfcorvus scene 1",
+        b" \xef\xbb\xbfcorvus scene 1",
+    ] {
+        let source = [header, b"\nnext-id 7"].concat();
+        let name = String::from_utf8_lossy(header);
+        assert_eq!(accepts(&source), [false, false], "{name:?}");
+    }
+    // A broken scene can be replaced, wherever the mistake is.
+    for source in [b"corvus scene 1".as_slice(), b"corvus scene 1\n\xff"] {
+        assert_eq!(accepts(source), [false, true]);
+    }
 }
 
 #[test]

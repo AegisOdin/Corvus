@@ -8,7 +8,7 @@ use std::{
     collections::BTreeMap,
     fmt,
     fs::{self, File},
-    io::{self, Read, Write},
+    io::{self, BufRead, BufReader, Write},
     process,
     str::{self, Chars},
 };
@@ -68,20 +68,18 @@ impl Scene {
         Self::parse(&source, built_in).map_err(|(line, problem)| problem.at(path, line))
     }
 
-    /// Refuses to replace anything but another scene, because an agent that mistypes the path would
-    /// lose a script or a picture.
+    /// Refuses to replace anything but a scene of this version, because an agent that mistypes the
+    /// path would lose a script or a picture. The scene may be broken below its first line.
     pub fn write(&self, path: &str) -> Result<(), EngineError> {
         match File::open(path) {
             Ok(file) => {
-                let mut start = Vec::new();
-                let enough = BYTE_ORDER_MARK.len() + TITLE.len();
-                file.take(enough as u64)
-                    .read_to_end(&mut start)
+                let mut line = Vec::new();
+                BufReader::new(file)
+                    .read_until(b'\n', &mut line)
                     .map_err(|error| unusable(path, error))?;
-                let start = String::from_utf8_lossy(&start);
-                if !without_mark(&start).starts_with(TITLE) {
-                    return Err(unusable(path, "exists and is not a scene, so it was kept"));
-                }
+                check_header(&String::from_utf8_lossy(&line)).map_err(|problem| {
+                    unusable(path, format!("{problem}, so the file was kept"))
+                })?;
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(unusable(path, error)),
@@ -117,17 +115,8 @@ impl Scene {
             let line = 1 + valid.iter().filter(|it| **it == b'\n').count();
             (line, syntax("this is not UTF-8 text"))
         })?;
-        let mut lines = without_mark(text).lines();
-        let header = lines.next().unwrap_or_default().trim();
-        if header != HEADER {
-            let problem = if header.starts_with(TITLE) {
-                format!("only `{HEADER}` can be read, not `{header}`")
-            } else {
-                // Without quoting the line, which can be a whole file of another kind.
-                format!("not a scene, the first line has to be `{HEADER}`")
-            };
-            return Err((1, syntax(problem)));
-        }
+        let mut lines = text.lines();
+        check_header(lines.next().unwrap_or_default()).map_err(|it| (1, it))?;
         let mut parser = Parser {
             built_in,
             schema: built_in.clone(),
@@ -161,8 +150,18 @@ impl Scene {
     }
 }
 
-fn without_mark(text: &str) -> &str {
-    text.strip_prefix(BYTE_ORDER_MARK).unwrap_or(text)
+/// Decides from the first line of a file whether `load` reads it and whether `save` may replace it.
+fn check_header(line: &str) -> Result<(), EngineError> {
+    let header = line.strip_prefix(BYTE_ORDER_MARK).unwrap_or(line).trim();
+    if header == HEADER {
+        return Ok(());
+    }
+    Err(syntax(if header.starts_with(TITLE) {
+        format!("only `{HEADER}` can be read, not `{header}`")
+    } else {
+        // Without quoting the line, which can be a whole file of another kind.
+        format!("not a scene, the first line has to be `{HEADER}`")
+    }))
 }
 
 fn unusable(path: &str, reason: impl ToString) -> EngineError {
