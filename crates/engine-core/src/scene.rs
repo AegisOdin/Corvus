@@ -8,7 +8,7 @@ use std::{
     collections::BTreeMap,
     fmt,
     fs::{self, File},
-    io::{self, Read, Write},
+    io::{self, BufRead, BufReader, Write},
     process,
     str::{self, Chars},
 };
@@ -19,7 +19,7 @@ use crate::{
     error::EngineError,
     ports::{RejectedEntity, ScriptError},
     state::WorldState,
-    world::{apply, check_definition, known_component},
+    world::{ID_LIMIT, apply, check_definition, known_component},
 };
 
 /// What the first line starts with in every version.
@@ -28,9 +28,6 @@ const HEADER: &str = "corvus scene 1";
 
 /// Some Windows tools put it at the start of every UTF-8 file.
 const BYTE_ORDER_MARK: &str = "\u{feff}";
-
-/// Scripts see ids as doubles, which cannot tell larger integers apart.
-const LARGEST_ID: u64 = 1 << 53;
 
 pub(crate) struct Scene {
     pub scripts: Vec<String>,
@@ -71,42 +68,44 @@ impl Scene {
         Self::parse(&source, built_in).map_err(|(line, problem)| problem.at(path, line))
     }
 
-    /// Refuses to replace anything but another scene, because an agent that mistypes the path would
-    /// lose a script or a picture.
+    /// Refuses to replace anything but a scene of this version, because an agent that mistypes the
+    /// path would lose a script or a picture. The scene may be broken below its first line.
     pub fn write(&self, path: &str) -> Result<(), EngineError> {
-        // Spawning can pass the limit, and then no scene could bring the world back.
-        check_next_id(self.world.next_id)?;
         match File::open(path) {
             Ok(file) => {
-                let mut start = Vec::new();
-                let enough = BYTE_ORDER_MARK.len() + TITLE.len();
-                file.take(enough as u64)
-                    .read_to_end(&mut start)
+                let mut line = Vec::new();
+                BufReader::new(file)
+                    .read_until(b'\n', &mut line)
                     .map_err(|error| unusable(path, error))?;
-                let start = String::from_utf8_lossy(&start);
-                if !without_mark(&start).starts_with(TITLE) {
-                    return Err(unusable(path, "exists and is not a scene, so it was kept"));
-                }
+                check_header(&String::from_utf8_lossy(&line)).map_err(|problem| {
+                    unusable(path, format!("{problem}, so the file was kept"))
+                })?;
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(unusable(path, error)),
         }
         // A crash or a full disk in the middle of a write must not cost the last good scene.
         let draft = format!("{path}.{}.tmp", process::id());
-        let written = File::create(&draft)
-            .and_then(|mut file| {
-                file.write_all(self.to_string().as_bytes())?;
-                file.sync_all()
-            })
-            .and_then(|()| fs::rename(&draft, path));
-        written.map_err(|error| {
-            // The first error is the one to report, and there may be no draft to remove.
-            let _ = fs::remove_file(&draft);
-            match error.kind() {
-                io::ErrorKind::NotFound => unusable(path, "its folder does not exist"),
-                _ => unusable(path, error),
+        let mut file = File::create_new(&draft).map_err(|error| match error.kind() {
+            io::ErrorKind::NotFound => unusable(path, "its folder does not exist"),
+            // Not `AlreadyExists`, because Windows denies access instead if it is a folder.
+            _ if fs::symlink_metadata(&draft).is_ok() => {
+                let reason = "already exists, and save needs this path for its draft";
+                unusable(&draft, reason)
             }
-        })
+            _ => unusable(path, error),
+        })?;
+        let written = file
+            .write_all(self.to_string().as_bytes())
+            .and_then(|()| file.sync_all());
+        drop(file);
+        written
+            .and_then(|()| fs::rename(&draft, path))
+            .map_err(|error| {
+                // The first error is the one to report.
+                let _ = fs::remove_file(&draft);
+                unusable(path, error)
+            })
     }
 
     /// On failure, also returns the number of the line that has the problem.
@@ -116,17 +115,8 @@ impl Scene {
             let line = 1 + valid.iter().filter(|it| **it == b'\n').count();
             (line, syntax("this is not UTF-8 text"))
         })?;
-        let mut lines = without_mark(text).lines();
-        let header = lines.next().unwrap_or_default().trim();
-        if header != HEADER {
-            let problem = if header.starts_with(TITLE) {
-                format!("only `{HEADER}` can be read, not `{header}`")
-            } else {
-                // Without quoting the line, which can be a whole file of another kind.
-                format!("not a scene, the first line has to be `{HEADER}`")
-            };
-            return Err((1, syntax(problem)));
-        }
+        let mut lines = text.lines();
+        check_header(lines.next().unwrap_or_default()).map_err(|it| (1, it))?;
         let mut parser = Parser {
             built_in,
             schema: built_in.clone(),
@@ -160,8 +150,18 @@ impl Scene {
     }
 }
 
-fn without_mark(text: &str) -> &str {
-    text.strip_prefix(BYTE_ORDER_MARK).unwrap_or(text)
+/// Decides from the first line of a file whether `load` reads it and whether `save` may replace it.
+fn check_header(line: &str) -> Result<(), EngineError> {
+    let header = line.strip_prefix(BYTE_ORDER_MARK).unwrap_or(line).trim();
+    if header == HEADER {
+        return Ok(());
+    }
+    Err(syntax(if header.starts_with(TITLE) {
+        format!("only `{HEADER}` can be read, not `{header}`")
+    } else {
+        // Without quoting the line, which can be a whole file of another kind.
+        format!("not a scene, the first line has to be `{HEADER}`")
+    }))
 }
 
 fn unusable(path: &str, reason: impl ToString) -> EngineError {
@@ -173,13 +173,6 @@ fn unusable(path: &str, reason: impl ToString) -> EngineError {
 
 fn syntax(problem: impl Into<String>) -> EngineError {
     EngineError::SceneSyntax(problem.into())
-}
-
-fn check_next_id(id: EntityId) -> Result<(), EngineError> {
-    if id.0 > LARGEST_ID {
-        return Err(syntax(format!("next-id cannot exceed {LARGEST_ID}")));
-    }
-    Ok(())
 }
 
 struct Parser<'a> {
@@ -242,7 +235,9 @@ impl Parser<'_> {
             }
             "next-id" => {
                 let id = line.id()?;
-                check_next_id(id)?;
+                if id > ID_LIMIT {
+                    return Err(syntax(format!("next-id cannot exceed {ID_LIMIT}")));
+                }
                 self.next_id = Some(id);
             }
             _ => {
