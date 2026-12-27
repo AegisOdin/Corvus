@@ -194,9 +194,9 @@ The format is made to be read, compared in git and edited by hand:
 - `next-id` is the id of the next entity to spawn. Raise it when you add entities by hand.
 - Blank lines and indentation mean nothing, and `#` starts a comment. The next `save` drops comments.
 
-A file with a mistake is rejected as `path:line: problem`, and everything stays as it was. `save`
-replaces other scenes but refuses to replace any other kind of file, and a `save` that fails leaves the
-previous scene whole.
+A file with a mistake is rejected as `path:line: problem`, and everything stays as it was. `save` only
+replaces files whose first line is `corvus scene 1`, even if the rest is broken, and a `save` that fails
+leaves the previous scene whole.
 
 Snapshots survive a `load`, so a `rollback` brings back the previous entities and defined components. It
 never changes the choice of scripts, so select the previous ones again with `scripts`.

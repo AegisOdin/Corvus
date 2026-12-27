@@ -147,6 +147,10 @@ impl WorldBackend for BevyBackend {
         components::field(self.entity(id)?, &path.component, &path.field)
     }
 
+    fn next_id(&self) -> EntityId {
+        self.next_id
+    }
+
     fn spawn(&mut self, components: &Components) -> Result<EntityId, RejectedValue> {
         components::check_bounds(&self.schema, Some(&Components::new()), components)?;
         let id = self.next_id;

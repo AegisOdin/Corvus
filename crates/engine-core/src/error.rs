@@ -3,6 +3,7 @@ use engine_protocol::{EntityId, FieldPath, InputSpan, ParseError, SnapshotId};
 use crate::{
     engine::LARGEST_CAPTURE,
     ports::{Breakdown, RejectedEntity, RejectedValue, RenderError, ScriptError},
+    world::ID_LIMIT,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -15,6 +16,10 @@ pub enum EngineError {
     UnknownField(FieldPath),
     #[error("entity {0} does not exist")]
     UnknownEntity(EntityId),
+    #[error(
+        "no ids are left below {ID_LIMIT}: save the scene, lower next-id and the ids above it, and load it"
+    )]
+    OutOfIds,
     #[error("snapshot {0} does not exist or was discarded")]
     UnknownSnapshot(SnapshotId),
     #[error("{path} expects {expected}, got {actual}")]
@@ -81,6 +86,7 @@ impl EngineError {
             Self::UnknownComponent(_) => "unknown_component",
             Self::UnknownField(_) => "unknown_field",
             Self::UnknownEntity(_) => "unknown_entity",
+            Self::OutOfIds => "out_of_ids",
             Self::UnknownSnapshot(_) => "unknown_snapshot",
             Self::TypeMismatch { .. } => "type_mismatch",
             Self::NotFinite(_) | Self::Rejected(_) | Self::RejectedEntity(_) => "invalid_value",
