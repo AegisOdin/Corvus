@@ -96,6 +96,7 @@ fn is_failure(response: &Response) -> bool {
     match response {
         Response::Error(_) => true,
         Response::Trace(trace) => trace.failure.is_some(),
+        Response::Traces(traces) => traces.iter().any(|it| it.failure.is_some()),
         _ => false,
     }
 }
@@ -109,6 +110,7 @@ fn check_that_failures_are_noticed() {
     for command in [
         r#"{"cmd":"rollback","snapshot":1}"#,
         r#"{"cmd":"simulate","frames":2,"inputs":[["Fail",0,1]],"watch":[]}"#,
+        r#"{"cmd":"playtest","frames":2,"watch":[],"variants":[{},{"inputs":[["Fail",0,1]]},{}]}"#,
     ] {
         let response = engine.respond(command);
         assert!(is_failure(&response), "{command}\n{response}");
