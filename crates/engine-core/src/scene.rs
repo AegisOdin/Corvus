@@ -19,7 +19,7 @@ use crate::{
     error::EngineError,
     ports::{RejectedEntity, ScriptError},
     state::WorldState,
-    world::{apply, check_definition, known_component},
+    world::{ID_LIMIT, apply, check_definition, known_component},
 };
 
 /// What the first line starts with in every version.
@@ -28,9 +28,6 @@ const HEADER: &str = "corvus scene 1";
 
 /// Some Windows tools put it at the start of every UTF-8 file.
 const BYTE_ORDER_MARK: &str = "\u{feff}";
-
-/// Scripts see ids as doubles, which cannot tell larger integers apart.
-const LARGEST_ID: u64 = 1 << 53;
 
 pub(crate) struct Scene {
     pub scripts: Vec<String>,
@@ -74,8 +71,6 @@ impl Scene {
     /// Refuses to replace anything but another scene, because an agent that mistypes the path would
     /// lose a script or a picture.
     pub fn write(&self, path: &str) -> Result<(), EngineError> {
-        // Spawning can pass the limit, and then no scene could bring the world back.
-        check_next_id(self.world.next_id)?;
         match File::open(path) {
             Ok(file) => {
                 let mut start = Vec::new();
@@ -175,13 +170,6 @@ fn syntax(problem: impl Into<String>) -> EngineError {
     EngineError::SceneSyntax(problem.into())
 }
 
-fn check_next_id(id: EntityId) -> Result<(), EngineError> {
-    if id.0 > LARGEST_ID {
-        return Err(syntax(format!("next-id cannot exceed {LARGEST_ID}")));
-    }
-    Ok(())
-}
-
 struct Parser<'a> {
     built_in: &'a Components,
     /// Built-in and defined components together.
@@ -242,7 +230,9 @@ impl Parser<'_> {
             }
             "next-id" => {
                 let id = line.id()?;
-                check_next_id(id)?;
+                if id > ID_LIMIT {
+                    return Err(syntax(format!("next-id cannot exceed {ID_LIMIT}")));
+                }
                 self.next_id = Some(id);
             }
             _ => {

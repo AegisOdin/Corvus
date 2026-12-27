@@ -355,17 +355,28 @@ fn a_save_that_fails_halfway_keeps_the_previous_scene() {
 }
 
 #[test]
-fn a_world_that_no_scene_can_bring_back_is_not_saved() {
+fn a_spawn_past_the_last_id_changes_nothing_and_every_world_can_be_saved() {
+    let spawn = r#"{"cmd":"spawn","add":["Crate"]}"#;
+    let refused = "!\tout_of_ids\tno ids are left below 9007199254740992: save the scene, lower \
+        next-id and the ids above it, and load it\n\n";
+    let full = "corvus scene 1\n\nnext-id 9007199254740992\n";
     let mut engine = engine(&[]);
-    let last = "corvus scene 1\n\nnext-id 9007199254740992\n";
-    load(&mut engine, "last_id.scene", last.as_bytes());
-    assert_eq!(save(&mut engine, "last_id.scene"), last);
+    load(&mut engine, "last_id.scene", full.as_bytes());
+    let before = everything(&mut engine);
+    assert_eq!(engine.respond(spawn).to_string(), refused);
+    assert_eq!(everything(&mut engine), before);
+    assert_eq!(save(&mut engine, "last_id.scene"), full);
 
-    run(&mut engine, &[r#"{"cmd":"spawn"}"#]);
-    let (save, path) = file("save", "last_id.scene");
-    let expected = "!\tscene_error\tnext-id cannot exceed 9007199254740992\n\n";
-    assert_eq!(engine.respond(&save).to_string(), expected);
-    assert_eq!(fs::read_to_string(path).unwrap(), last);
+    let one_left = b"corvus scene 1\nnext-id 9007199254740991";
+    load(&mut engine, "last_id.scene", one_left);
+    assert_eq!(run(&mut engine, &[spawn]), "+\t9007199254740991\tCrate");
+    let before = everything(&mut engine);
+    assert_eq!(engine.respond(spawn).to_string(), refused);
+    assert_eq!(everything(&mut engine), before);
+    let saved = save(&mut engine, "last_id.scene");
+    assert_eq!(saved, format!("{full}\nentity 9007199254740991\n  Crate\n"));
+    assert_eq!(load(&mut engine, "last_id.scene", saved.as_bytes()), "");
+    assert_eq!(everything(&mut engine), before);
 }
 
 #[test]
