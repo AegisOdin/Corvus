@@ -96,7 +96,9 @@ fn corvus(arguments: &[&str]) -> Output {
 #[test]
 fn wrong_arguments_explain_themselves() {
     let scene = "examples/platformer.scene";
-    let cases: [(&[&str], &str); 9] = [
+    let cases: [(&[&str], &str); 11] = [
+        (&["--help"], "unknown arguments: --help"),
+        (&["mcp", "now"], "unknown arguments: mcp now"),
         (&["play"], "unknown arguments: play"),
         (
             &["run", scene],

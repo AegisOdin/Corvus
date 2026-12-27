@@ -1,3 +1,4 @@
+mod mcp;
 mod play;
 
 use std::{
@@ -20,8 +21,12 @@ static ALLOCATOR: MiMalloc = MiMalloc;
 const USAGE: &str = "\
 usage: corvus
            answers the commands that come in through stdin
+       corvus mcp
+           serves the same commands to an MCP client over stdin and stdout
        corvus run --windowed [--seed NUMBER] [--key KEY=ACTION]... SCENE
            opens a saved level in a window";
+
+type Corvus = Engine<BevyBackend, LuauRuntime>;
 
 fn main() -> ExitCode {
     // `args` would panic on one that is not Unicode.
@@ -30,7 +35,8 @@ fn main() -> ExitCode {
         .map(|it| it.to_string_lossy().into_owned())
         .collect();
     let result: Result<(), Box<dyn Error>> = match &arguments[..] {
-        [] => serve().map_err(Into::into),
+        [] => talk(corvus()).map_err(Into::into),
+        [command] if command == "mcp" => mcp::serve(corvus()).map_err(Into::into),
         [command, options @ ..] if command == "run" => match play::Options::parse(options) {
             Ok(options) => play::run(options),
             Err(problem) => return misused(&problem),
@@ -51,15 +57,18 @@ fn misused(problem: &str) -> ExitCode {
     ExitCode::from(2)
 }
 
-fn serve() -> io::Result<()> {
-    let mut engine = Engine::new(BevyBackend::default(), LuauRuntime::default());
+fn corvus() -> Corvus {
+    Engine::new(BevyBackend::default(), LuauRuntime::default())
+}
+
+fn talk(mut corvus: Corvus) -> io::Result<()> {
     let mut output = io::stdout().lock();
     for line in io::stdin().lock().lines() {
         let line = line?;
         if line.trim().is_empty() {
             continue;
         }
-        write!(output, "{}", engine.respond(&line))?;
+        write!(output, "{}", corvus.respond(&line))?;
         output.flush()?;
     }
     Ok(())

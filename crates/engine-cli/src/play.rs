@@ -9,10 +9,8 @@ use std::{
     rc::Rc,
 };
 
-use engine_bevy::{BevyBackend, Keys, show};
-use engine_core::Engine;
+use engine_bevy::{Keys, show};
 use engine_protocol::{Command, Trace, TraceEvent};
-use engine_scripting::LuauRuntime;
 use serde_json::json;
 
 /// What `corvus run` was asked for.
@@ -76,11 +74,11 @@ impl Options {
 /// to stdout.
 pub fn run(options: Options) -> Result<(), Box<dyn Error>> {
     let Options { scene, seed, keys } = options;
-    let mut engine = Engine::new(BevyBackend::default(), LuauRuntime::default());
-    engine.execute(Command::Load {
+    let mut corvus = crate::corvus();
+    corvus.execute(Command::Load {
         path: scene.clone(),
     })?;
-    let session = Rc::new(RefCell::new(engine.play(seed)?));
+    let session = Rc::new(RefCell::new(corvus.play(seed)?));
     let failure = Rc::new(RefCell::new(None));
     let title = format!("{scene} - Corvus");
     let world = session.borrow().state();

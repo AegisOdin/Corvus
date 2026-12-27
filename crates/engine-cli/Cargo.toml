@@ -23,6 +23,7 @@ engine-core.workspace = true
 engine-protocol.workspace = true
 engine-scripting.workspace = true
 mimalloc.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 
 [lints]
