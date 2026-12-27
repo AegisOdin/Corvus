@@ -505,6 +505,28 @@ fn a_scripted_run_repeats_bit_for_bit_and_depends_on_the_seed() {
     assert_ne!(play(&mut scene(&file), 7 + (1 << 32)), first);
 }
 
+/// Plays `runs`, which are `simulate` commands, from the same world. Returns their traces as the lines
+/// that `playtest` answers with.
+fn one_by_one(engine: &mut Engine, runs: impl IntoIterator<Item = String>) -> String {
+    run(engine, &[r#"{"cmd":"snapshot"}"#]);
+    let mut lines = String::new();
+    for (index, simulate) in runs.into_iter().enumerate() {
+        let trace = run(engine, &[&simulate]);
+        run(engine, &[r#"{"cmd":"rollback","snapshot":1}"#]);
+        lines += &index.to_string();
+        for line in trace.lines() {
+            let (frame, event) = line.split_once('\t').unwrap();
+            lines += &match event.strip_prefix("print\t") {
+                _ if frame == "!" => format!("\t{line}"),
+                Some(text) => format!("\t{frame}:print({text})"),
+                None => format!("\t{frame}:{event}"),
+            };
+        }
+        lines += "\n";
+    }
+    lines
+}
+
 #[test]
 fn a_batch_gives_the_traces_of_the_same_runs_one_by_one() {
     let file = File::new(
@@ -526,32 +548,19 @@ fn a_batch_gives_the_traces_of_the_same_runs_one_by_one() {
         "#,
     );
     let mut engine = scene(&file);
-    run(&mut engine, &[r#"{"cmd":"snapshot"}"#]);
-    let watch = r#""watch":["Collision","print"]"#;
+    let watch = r#""watch":["Collision"]"#;
     // The fifth hit is one too many, so some of these runs fail.
     let variants = (0..24).map(|i| {
         let fire = format!(r#"["Fire",{i},{}]"#, i + 1 + i % 6);
         (i % 5, fire)
     });
     let variants: Vec<_> = variants.collect();
-    let mut expected = String::new();
-    for (index, (seed, fire)) in variants.iter().enumerate() {
-        let simulate = format!(
+    let runs = variants.iter().map(|(seed, fire)| {
+        format!(
             r#"{{"cmd":"simulate","frames":60,"seed":{seed},"inputs":[["Fire",50,51],{fire}],{watch}}}"#
-        );
-        let trace = run(&mut engine, &[&simulate]);
-        run(&mut engine, &[r#"{"cmd":"rollback","snapshot":1}"#]);
-        expected += &index.to_string();
-        for line in trace.lines() {
-            let (frame, event) = line.split_once('\t').unwrap();
-            expected += &match event.strip_prefix("print\t") {
-                _ if frame == "!" => format!("\t{line}"),
-                Some(text) => format!("\t{frame}:print({text})"),
-                None => format!("\t{frame}:{event}"),
-            };
-        }
-        expected += "\n";
-    }
+        )
+    });
+    let expected = one_by_one(&mut engine, runs);
     assert!(expected.contains("print(hit") && expected.contains("\t!\tscript_error\tframe "));
 
     let before = engine.state();
@@ -571,6 +580,38 @@ fn a_batch_gives_the_traces_of_the_same_runs_one_by_one() {
         assert_eq!(traces.trim_end(), expected.trim_end(), "{threads} threads");
     }
     assert_eq!(format!("{:?}", engine.state()), format!("{before:?}"));
+}
+
+#[test]
+fn a_batch_that_watches_nothing_still_reports_prints_and_failures() {
+    let file = File::new(
+        "chatty.luau",
+        r#"
+        function update(dt, frame)
+            signal("Unwatched")
+            print(held("Jump"), math.random())
+            if held("Fail") then error("broken") end
+        end
+        "#,
+    );
+    let mut engine = scene(&file);
+    let variants = [
+        r#""seed":1"#,
+        r#""seed":2,"inputs":[["Fail",1,2]]"#,
+        r#""seed":3,"inputs":[["Jump",0,2]]"#,
+    ];
+    let runs = variants.map(|it| format!(r#"{{"cmd":"simulate","frames":3,"watch":[],{it}}}"#));
+    let expected = one_by_one(&mut engine, runs);
+    let prints: Vec<_> = expected
+        .lines()
+        .map(|it| it.matches("print(").count())
+        .collect();
+    assert_eq!(prints, [3, 2, 3]);
+    assert!(expected.contains("\t!\tscript_error\tframe 1: ") && !expected.contains("Unwatched"));
+
+    let variants = variants.map(|it| format!("{{{it}}}")).join(",");
+    let batch = format!(r#"{{"cmd":"playtest","frames":3,"watch":[],"variants":[{variants}]}}"#);
+    assert_eq!(run(&mut engine, &[&batch]), expected.trim_end());
 }
 
 #[test]

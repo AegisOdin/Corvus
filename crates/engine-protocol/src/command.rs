@@ -152,8 +152,7 @@ pub struct Playtest {
     /// What every variant holds, besides its own inputs.
     #[serde(default)]
     pub inputs: Vec<InputSpan>,
-    /// As in [`Simulation`], except that the output of `print` also has to be asked for. Hundreds of
-    /// runs would repeat it.
+    /// As in [`Simulation`].
     pub watch: Vec<String>,
     pub variants: Vec<Variant>,
 }

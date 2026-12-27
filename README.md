@@ -102,10 +102,10 @@ is in the golden files of [`engine-protocol`](crates/engine-protocol/tests/golde
 run starts from the current world, which stays as it is.
 
 The answer has one line per variant: its index, from 0, and then the watched events as `frame:Event`. Each
-line says exactly what `simulate` would report for that variant alone. The only difference is that you
-have to watch `print` to see what scripts print, because hundreds of runs would repeat it. A run that
-fails ends its line with `!`, the code and the message, and the others go on. If no run can start, all for
-the same reason, such as a mistake in a script, the answer is that one error.
+line says exactly what `simulate` would report for that variant alone. That includes what scripts print,
+watched or not, so take a `print` out of a script before hundreds of runs repeat it. A run that fails ends
+its line with `!`, the code and the message, and the others go on. If no run can start, all for the same
+reason, such as a mistake in a script, the answer is that one error.
 
 ## Built-in components
 
@@ -156,7 +156,7 @@ function on_trigger(sensor, body) end -- a body entered a sensor
 | `world.raycast(from, dir, max, ignore)` | Id, distance and point of the nearest solid, or `nil`. The last two are optional: how far to look, and the id of an entity that the ray passes through |
 | `held("Jump")` | Whether the input is held in this frame |
 | `signal("Reached", "Goal")` | Adds `Reached(Goal)` to the trace of whoever watches `Reached` |
-| `print(...)` | Always added to the trace of `simulate`, and to that of a `playtest` that watches `print` |
+| `print(...)` | Always added to the trace |
 
 Scripts keep nothing between runs. State that must last, or that another script needs, belongs in a
 component, where `query`, `diff` and `rollback` see it too. `math.random` follows the seed of the run.
