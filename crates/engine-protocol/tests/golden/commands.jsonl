@@ -17,5 +17,6 @@
 {"cmd":"rollback","snapshot":1}
 {"cmd":"simulate","frames":180,"watch":[]}
 {"cmd":"simulate","frames":180,"seed":42,"inputs":[["MoveRight",0,180],["Jump",40,41]],"watch":["Collision","Reached"]}
+{"cmd":"playtest","frames":180,"inputs":[["MoveRight",0,180]],"watch":["Reached"],"variants":[{"seed":7,"inputs":[["Jump",40,41]]},{}]}
 {"cmd":"capture","path":"shot.png","from":[0,8,20],"at":[0,1,0]}
 {"cmd":"capture","path":"map.png","from":[0,50,0],"at":[0,0,0],"ortho":12,"size":[320,320]}

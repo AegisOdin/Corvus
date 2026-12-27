@@ -1,16 +1,21 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    num::NonZero,
+    thread,
+};
 
 use engine_protocol::{
-    Capture, Change, Command, ComponentValue, Components, Event, Failure, FieldPath, Response,
-    Simulation, SnapshotId, TraceEvent,
+    Capture, Change, Command, ComponentValue, Components, Event, Failure, FieldPath, Playtest,
+    Response, Simulation, SnapshotId,
 };
 
 use crate::{
     error::EngineError,
     ports::{
-        Frame, RejectedEntity, RejectedValue, Renderer, ScriptRuntime, SimulationRunner,
+        RejectedEntity, RejectedValue, Renderer, ScriptError, ScriptRuntime, SimulationRunner,
         WorldBackend,
     },
+    run::{Setup, check_inputs},
     scene::Scene,
     state::{WorldState, diff, entity_diff},
     world::{MODEL, World, check_definition, is_finite, model},
@@ -37,7 +42,12 @@ struct Snapshot {
     schema: Components,
 }
 
-impl<B: WorldBackend + SimulationRunner + Renderer, S: ScriptRuntime> Engine<B, S> {
+/// Backends and script runtimes need a default because `playtest` makes new ones on other threads.
+impl<B, S> Engine<B, S>
+where
+    B: WorldBackend + SimulationRunner + Renderer + Default,
+    S: ScriptRuntime + Default,
+{
     pub fn new(backend: B, scripts: S) -> Self {
         Self {
             schema: backend.schema().clone(),
@@ -131,7 +141,7 @@ impl<B: WorldBackend + SimulationRunner + Renderer, S: ScriptRuntime> Engine<B, 
                 Ok(Response::Diff(diff(&before, &world)))
             }
             Command::Scripts { paths } => {
-                self.scripts.load(&paths)?;
+                self.rehearse(&paths)?;
                 self.script_paths = paths;
                 Ok(Response::Diff(Vec::new()))
             }
@@ -141,6 +151,10 @@ impl<B: WorldBackend + SimulationRunner + Renderer, S: ScriptRuntime> Engine<B, 
             }
             Command::Load { path } => self.load(&path),
             Command::Simulate(simulation) => self.simulate(&simulation),
+            Command::Playtest(playtest) => {
+                let threads = thread::available_parallelism().map_or(1, NonZero::get);
+                self.playtest(&playtest, threads)
+            }
             Command::Capture(capture) => {
                 check_view(&capture)?;
                 self.backend.draw(&self.backend.capture(), &capture)?;
@@ -217,16 +231,14 @@ impl<B: WorldBackend + SimulationRunner + Renderer, S: ScriptRuntime> Engine<B, 
                 return Err(error.at(path, lines.of_component(id, MODEL)));
             }
         }
+        if let Err(error) = self.rehearse(&scene.scripts) {
+            let line = lines.of_script(&error);
+            return Err(EngineError::Script(error).at(path, line));
+        }
         let before = self.backend.capture();
         if let Err(error) = self.backend.restore(&scene.world) {
             let line = lines.of_value(&error);
             return Err(EngineError::Rejected(error.value).at(path, line));
-        }
-        // Scripts go last, because the previous ones might not load again.
-        if let Err(error) = self.scripts.load(&scene.scripts) {
-            self.backend.restore(&before)?;
-            let line = lines.of_script(&error);
-            return Err(EngineError::Script(error).at(path, line));
         }
         self.script_paths = scene.scripts;
         self.schema = self.backend.schema().clone();
@@ -235,72 +247,63 @@ impl<B: WorldBackend + SimulationRunner + Renderer, S: ScriptRuntime> Engine<B, 
     }
 
     fn simulate(&mut self, simulation: &Simulation) -> Result<Response, EngineError> {
-        let frames = simulation.frames;
-        for span in &simulation.inputs {
-            if span.from >= span.until || span.until > frames {
-                return Err(EngineError::InvalidInput {
-                    span: span.clone(),
-                    frames,
-                });
-            }
-        }
-        self.scripts.begin(simulation.seed)?;
-        self.backend.begin()?;
+        check_inputs(&simulation.inputs, simulation.frames)?;
+        let scripts = self.scripts.read(&self.script_paths)?;
+        let world = self.backend.capture();
+        let setup = Setup {
+            world: &world,
+            schema: &self.schema,
+            scripts: &scripts,
+            frames: simulation.frames,
+        };
         let is_watched = |event: &Event| {
             matches!(event, Event::Print(_)) || simulation.watch.iter().any(|it| it == event.name())
         };
-        let mut trace = Vec::new();
-        for frame in 0..frames {
-            let held = simulation
-                .inputs
-                .iter()
-                .filter(|span| (span.from..span.until).contains(&frame))
-                .map(|span| span.action.as_str())
-                .collect();
-            let mut events = Vec::new();
-            let result = self.step(frame, &held, &mut events);
-            let events = events.into_iter().filter(is_watched);
-            trace.extend(events.map(|event| TraceEvent { frame, event }));
-            if let Err(error) = result {
-                return Ok(Response::Trace {
-                    events: trace,
-                    failure: Some(Failure {
-                        code: error.code(),
-                        message: format!("frame {frame}: {error}"),
-                    }),
-                });
-            }
-        }
-        Ok(Response::Trace {
-            events: trace,
-            failure: None,
-        })
+        let inputs: Vec<_> = simulation.inputs.iter().collect();
+        let trace = setup.play(
+            &mut self.backend,
+            &mut self.scripts,
+            simulation.seed,
+            &inputs,
+            is_watched,
+        )?;
+        Ok(Response::Trace(trace))
     }
 
-    fn step(
+    /// Plays the variants of `playtest` on up to `threads` threads. How many has no effect on the
+    /// answer.
+    pub fn playtest(
         &mut self,
-        number: u32,
-        held: &BTreeSet<&str>,
-        events: &mut Vec<Event>,
-    ) -> Result<(), EngineError> {
-        self.scripts.update(Frame {
-            number,
-            world: World::new(&mut self.backend, &self.schema),
-            held,
-            events,
-        })?;
-        let contacts = self.backend.step(held)?;
-        events.extend_from_slice(&contacts);
-        self.scripts.react(
-            Frame {
-                number,
-                world: World::new(&mut self.backend, &self.schema),
-                held,
-                events,
-            },
-            &contacts,
-        )?;
-        Ok(())
+        playtest: &Playtest,
+        threads: usize,
+    ) -> Result<Response, EngineError> {
+        check_inputs(&playtest.inputs, playtest.frames)?;
+        if playtest.variants.is_empty() {
+            return Err(EngineError::NoVariants);
+        }
+        for (index, variant) in playtest.variants.iter().enumerate() {
+            check_inputs(&variant.inputs, playtest.frames).map_err(|error| {
+                EngineError::Variant {
+                    index,
+                    problem: Box::new(error),
+                }
+            })?;
+        }
+        // Read once, so that an edit in the middle does not give the variants different rules.
+        let scripts = self.scripts.read(&self.script_paths)?;
+        let setup = Setup {
+            world: &self.backend.capture(),
+            schema: &self.schema,
+            scripts: &scripts,
+            frames: playtest.frames,
+        };
+        Ok(Response::Traces(setup.play_all::<B, S>(playtest, threads)?))
+    }
+
+    /// Reports broken scripts now instead of on the next run, which reads them again.
+    fn rehearse(&mut self, paths: &[String]) -> Result<(), ScriptError> {
+        let scripts = self.scripts.read(paths)?;
+        self.scripts.begin(&scripts, 0)
     }
 
     fn world(&mut self) -> World<'_> {

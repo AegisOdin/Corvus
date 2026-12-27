@@ -19,6 +19,8 @@ avian3d = { version = "0.8.0", default-features = false, features = ["3d", "parr
 base64 = "0.23.1"
 bevy = { version = "0.20.1", default-features = false, features = ["bevy_gltf", "bevy_pbr", "jpeg", "png", "std"] }
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
+# Version 3, the default, is as fast but keeps half a gigabyte of memory after a large `playtest`.
+mimalloc = { version = "0.1.52", features = ["v2"] }
 mlua = { version = "0.12.3", features = ["luau"] }
 percent-encoding = "2.3.2"
 png = "0.18.1"

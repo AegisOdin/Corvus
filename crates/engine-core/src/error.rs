@@ -57,6 +57,13 @@ pub enum EngineError {
     InvalidRay,
     #[error("input {} [{},{}) is empty or outside the {frames} frame run", .span.action, .span.from, .span.until)]
     InvalidInput { span: InputSpan, frames: u32 },
+    #[error("playtest needs at least one variant")]
+    NoVariants,
+    #[error("variant {index}: {problem}")]
+    Variant {
+        index: usize,
+        problem: Box<EngineError>,
+    },
     #[error(
         "capture needs finite points, an at other than from, an ortho above 0 and a size from 1 to \
          {LARGEST_CAPTURE} pixels"
@@ -92,7 +99,8 @@ impl EngineError {
             Self::Script(_) => "script_error",
             Self::SceneSyntax(_) | Self::SceneLine { .. } | Self::SceneFile { .. } => "scene_error",
             Self::InvalidNear | Self::InvalidAabb | Self::InvalidRay => "invalid_query",
-            Self::InvalidInput { .. } => "invalid_input",
+            Self::InvalidInput { .. } | Self::NoVariants => "invalid_input",
+            Self::Variant { problem, .. } => problem.code(),
             Self::InvalidView => "invalid_view",
             Self::Render(RenderError::NoGpu(_)) => "no_gpu",
             Self::Render(RenderError::Failed(_)) => "render_error",

@@ -29,14 +29,14 @@ fn replay(engine: &mut Engine<MemoryBackend, ()>, transcript: &str) -> String {
 #[test]
 fn session_matches_the_golden_transcript() {
     let golden = include_str!("../golden/session.txt");
-    let mut engine = Engine::new(MemoryBackend::new(), ());
+    let mut engine = Engine::new(MemoryBackend::default(), ());
     let actual = replay(&mut engine, golden);
     assert!(actual == golden, "the session now produces:\n{actual}");
 }
 
 #[test]
 fn rollback_restores_the_exact_world() {
-    let mut engine = Engine::new(MemoryBackend::new(), ());
+    let mut engine = Engine::new(MemoryBackend::default(), ());
     for command in LEVEL {
         engine.respond(command);
     }
@@ -68,7 +68,7 @@ fn a_set_of_one_field_obeys_the_same_rules_as_a_larger_one() {
         (9, r#""Health.regen":"x""#, "!\tunknown_entity"),
     ] {
         let [alone, larger] = ["", r#""add":["Transform"],"#].map(|add| {
-            let mut engine = Engine::new(MemoryBackend::new(), ());
+            let mut engine = Engine::new(MemoryBackend::default(), ());
             engine.respond(LEVEL[0]);
             engine.respond(r#"{"cmd":"spawn","add":["Health","Transform"]}"#);
             let set = format!(r#"{{"cmd":"set","id":{id},{add}"fields":{{{field}}}}}"#);

@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 
 use engine_protocol::{
     Aabb, Capture, Change, Command, ComponentValue, Components, EntityId, Event, Failure,
-    FieldPath, Hit, InputSpan, Near, Query, Ray, Response, Row, Simulation, SnapshotId, Spawn,
-    TraceEvent, Vec3,
+    FieldPath, Hit, InputSpan, Near, Playtest, Query, Ray, Response, Row, Simulation, SnapshotId,
+    Spawn, Trace, TraceEvent, Variant, Vec3,
 };
 
 fn path(component: &str, field: &str) -> FieldPath {
@@ -122,6 +122,18 @@ fn commands_parse() {
             seed: 42,
             inputs: vec![span("MoveRight", 0, 180), span("Jump", 40, 41)],
             watch: vec!["Collision".into(), "Reached".into()],
+        }),
+        Command::Playtest(Playtest {
+            frames: 180,
+            inputs: vec![span("MoveRight", 0, 180)],
+            watch: vec!["Reached".into()],
+            variants: vec![
+                Variant {
+                    seed: 7,
+                    inputs: vec![span("Jump", 40, 41)],
+                },
+                Variant::default(),
+            ],
         }),
         Command::Capture(Capture {
             path: "shot.png".into(),
@@ -240,8 +252,8 @@ fn diff_marks_created_modified_and_removed_entities() {
     assert_eq!(response.to_string(), include_str!("golden/diff.tsv"));
 }
 
-#[test]
-fn trace_prints_one_event_per_line() {
+/// A run in which everything happens that a trace can show.
+fn eventful_run() -> Trace {
     let events = [
         (12, Event::Collision(EntityId(1), EntityId(2))),
         (48, Event::Trigger(EntityId(5), EntityId(1))),
@@ -254,7 +266,7 @@ fn trace_prints_one_event_per_line() {
         ),
         (60, Event::Print("two\nlines".into())),
     ];
-    let response = Response::Trace {
+    Trace {
         events: events
             .map(|(frame, event)| TraceEvent { frame, event })
             .into(),
@@ -262,8 +274,23 @@ fn trace_prints_one_event_per_line() {
             code: "script_error",
             message: "frame 60: rules.luau:3: attempt to index nil".into(),
         }),
-    };
+    }
+}
+
+#[test]
+fn trace_prints_one_event_per_line() {
+    let response = Response::Trace(eventful_run());
     assert_eq!(response.to_string(), include_str!("golden/trace.tsv"));
+}
+
+#[test]
+fn traces_print_one_run_per_line() {
+    let quiet = Trace {
+        events: vec![],
+        failure: None,
+    };
+    let response = Response::Traces(vec![quiet, eventful_run()]);
+    assert_eq!(response.to_string(), include_str!("golden/traces.tsv"));
 }
 
 #[test]

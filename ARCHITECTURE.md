@@ -24,8 +24,8 @@ The traits live in `crates/engine-core/src/ports.rs`, with their contracts in th
 | Port | Responsibility | Adapter |
 | --- | --- | --- |
 | `WorldBackend` | Store entities: schema, query, raycast, read, write, spawn, despawn, capture, restore | `engine-bevy` |
-| `SimulationRunner` | Advance one 1/60 s step with the held actions and return its events | `engine-bevy` |
-| `ScriptRuntime` | Load gameplay scripts, restart them for each run, call them around each step | `engine-scripting` |
+| `SimulationRunner` | Start a run from a `WorldState`, advance one 1/60 s step with the held actions and return its events | `engine-bevy` |
+| `ScriptRuntime` | Read gameplay scripts, restart them for each run, call them around each step | `engine-scripting` |
 | `Renderer` | Draw a `WorldState` to a PNG file | `engine-bevy` |
 | `AssetStore` | Tell whether the files that components name can be used | `engine-bevy` |
 
@@ -59,10 +59,15 @@ frame loop live in `engine-core`, so a new backend inherits them. Scripts reach 
 - **A scene file is a `WorldState`, the defined components and the script paths.** Going through text
   loses no bit, and loading replaces the three together or not at all. People edit these files, so
   `restore` checks values as strictly as `spawn`, except for those that a run may have produced.
-- **A run depends only on the state, the scripts, the seed and the inputs.** That is why a playtest repeats exactly
-  after a rollback. The step is fixed at 1/60 s and physics is single-threaded. `engine-bevy` builds a
-  fresh Bevy `App` for every run and rollback, which takes a few milliseconds. Results still differ
-  between operating systems, and between debug and release builds.
+- **A run depends only on the state, the scripts, the seed and the inputs.** That is why a playtest
+  repeats exactly after a rollback. The step is fixed at 1/60 s and physics is single-threaded.
+  `engine-bevy` builds a fresh Bevy `App` for every run and rollback, which takes a few milliseconds.
+  Results still differ between operating systems, and between debug and release builds.
+- **Runs do not share anything.** `playtest` plays its variants on several threads. Each thread makes
+  its own backend and script runtime with `Default`, because neither can move between threads, and
+  `begin` clears them for the next variant. All variants get the same `WorldState` and the same text
+  of the scripts. The answer therefore does not depend on how many threads there are or on who plays
+  what.
 - **Scripts own no state.** Every run starts them in a fresh Luau VM. What must survive lives in
   components, so snapshots and rollbacks cover it.
 - **Edits during a run are surgical.** `write` changes a live body in place when it can. Only a change of

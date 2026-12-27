@@ -2,7 +2,7 @@
 
 use std::{fs, path::Path};
 
-use engine_core::{Frame, ScriptError, ScriptRuntime};
+use engine_core::{Frame, ScriptError, ScriptRuntime, Source};
 use engine_protocol::Event;
 
 use crate::memory::MemoryBackend;
@@ -16,16 +16,21 @@ const GOLDEN: &str = include_str!("../golden/level.scene");
 struct Paths(Vec<String>);
 
 impl ScriptRuntime for Paths {
-    fn load(&mut self, paths: &[String]) -> Result<(), ScriptError> {
-        if let Some(path) = paths.iter().find(|it| it.contains("broken")) {
-            return Err(ScriptError(format!("{path}:7: unexpected symbol")));
-        }
-        self.0 = paths.to_vec();
-        Ok(())
+    fn read(&self, paths: &[String]) -> Result<Vec<Source>, ScriptError> {
+        let sources = paths.iter().map(|path| Source {
+            path: path.clone(),
+            text: String::new(),
+        });
+        Ok(sources.collect())
     }
 
-    fn begin(&mut self, _seed: u64) -> Result<(), ScriptError> {
-        Ok(())
+    fn begin(&mut self, scripts: &[Source], _seed: u64) -> Result<(), ScriptError> {
+        let paths = scripts.iter().map(|it| it.path.clone());
+        self.0 = paths.collect();
+        match self.0.iter().find(|it| it.contains("broken")) {
+            Some(path) => Err(ScriptError(format!("{path}:7: unexpected symbol"))),
+            None => Ok(()),
+        }
     }
 
     fn update(&mut self, frame: Frame) -> Result<(), ScriptError> {
@@ -51,7 +56,7 @@ fn run(engine: &mut Engine, commands: &[&str]) -> String {
 }
 
 fn engine(commands: &[&str]) -> Engine {
-    let mut engine = Engine::new(MemoryBackend::new(), Paths::default());
+    let mut engine = Engine::new(MemoryBackend::default(), Paths::default());
     run(&mut engine, commands);
     engine
 }

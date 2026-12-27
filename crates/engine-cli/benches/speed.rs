@@ -13,6 +13,11 @@ use std::{
 
 use engine_bevy::BevyBackend;
 use engine_scripting::LuauRuntime;
+use mimalloc::MiMalloc;
+
+/// The same as in `corvus`.
+#[global_allocator]
+static ALLOCATOR: MiMalloc = MiMalloc;
 
 type Engine = engine_core::Engine<BevyBackend, LuauRuntime>;
 
@@ -29,6 +34,8 @@ struct Level {
     name: &'static str,
     /// Frames per sample.
     frames: u32,
+    /// How many copies `playtest` plays at once. Zero for a level that `simulate` plays.
+    variants: u32,
     engine: Engine,
 }
 
@@ -42,13 +49,25 @@ impl Level {
         Self {
             name,
             frames,
+            variants: 0,
             engine,
         }
     }
 
-    /// Microseconds per frame, without what a run does only once. That is loading the scripts and
-    /// building a Bevy `App`, which the first frame completes.
+    /// Microseconds per frame. For a single run, without what it does only once: loading the scripts and
+    /// building a Bevy `App`, which the first frame completes. A batch exists to play many short runs, so
+    /// its time includes all that, shared out over the frames of all variants.
     fn sample(&mut self, frames: u32) -> f64 {
+        if self.variants > 0 {
+            let variants = vec!["{}"; self.variants as usize].join(",");
+            let playtest = format!(
+                r#"{{"cmd":"playtest","frames":{frames},"inputs":[["MoveRight",0,{frames}]],"watch":["Reached"],"variants":[{variants}]}}"#
+            );
+            let start = Instant::now();
+            run(&mut self.engine, &playtest);
+            let time = start.elapsed().as_secs_f64() * 1e6;
+            return time / f64::from(frames * self.variants);
+        }
         let once = self.time(1);
         (self.time(1 + frames) - once) / f64::from(frames)
     }
@@ -151,7 +170,11 @@ fn levels() -> Vec<Level> {
         Level::new("empty", 6_000, []),
         Level::new("20 resting crates", 6_000, ground().chain(resting)),
         Level::new("60 falling crates", 180, ground().chain(falling)),
-        Level::new("platformer", 3_600, example.map(str::to_owned)),
+        Level::new("platformer", 3_600, example.clone().map(str::to_owned)),
+        Level {
+            variants: 200,
+            ..Level::new("platformer, 200 runs", 180, example.map(str::to_owned))
+        },
         Level::new(
             "100 scripted enemies",
             180,
