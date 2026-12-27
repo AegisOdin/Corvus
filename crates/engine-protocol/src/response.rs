@@ -95,14 +95,19 @@ pub enum Event {
 }
 
 impl Event {
+    /// The names of all events but signals. No signal may take one, or nobody could tell from a trace
+    /// what really happened.
+    pub const RESERVED: [&str; 4] = ["Collision", "Trigger", "Sound", "print"];
+
     /// The name that `watch` matches against.
     pub fn name(&self) -> &str {
+        let [collision, trigger, sound, print] = Self::RESERVED;
         match self {
-            Self::Collision(..) => "Collision",
-            Self::Trigger(..) => "Trigger",
+            Self::Collision(..) => collision,
+            Self::Trigger(..) => trigger,
             Self::Signal { name, .. } => name,
-            Self::Sound(_) => "Sound",
-            Self::Print(_) => "print",
+            Self::Sound(_) => sound,
+            Self::Print(_) => print,
         }
     }
 }

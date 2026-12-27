@@ -206,6 +206,12 @@ pub(crate) fn table(lua: &Lua, gate: &Gate, budget: &Budget) -> mlua::Result<Tab
         move |frame, (name, argument): (Arg<String>, Arg<Option<String>>)| {
             let (name, argument) = (name.0?, argument.0?.unwrap_or_default());
             signals.spend(EVENT_COST)?;
+            if Event::RESERVED.contains(&name.as_str()) {
+                return Err(Error::runtime(format!(
+                    "{name} is an event of the engine, give the signal a name other than {}",
+                    Event::RESERVED.join(", ")
+                )));
+            }
             frame.events.push(Event::Signal { name, argument });
             Ok(())
         },

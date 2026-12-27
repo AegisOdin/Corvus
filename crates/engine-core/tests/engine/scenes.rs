@@ -330,9 +330,15 @@ fn saving_replaces_scenes_and_nothing_else() {
     assert_ne!(save(&mut engine, "replaced.scene"), first);
 
     let (save, path) = file("save", "precious.luau");
-    for precious in ["function update() end", ""] {
+    let no_scene = "not a scene, the first line has to be `corvus scene 1`";
+    let newer = "only `corvus scene 1` can be read, not `corvus scene 2`";
+    for (precious, problem) in [
+        ("function update() end", no_scene),
+        ("", no_scene),
+        ("corvus scene 2\nnext-id 1", newer),
+    ] {
         fs::write(&path, precious).unwrap();
-        let expected = "exists and is not a scene, so it was kept";
+        let expected = format!("{problem}, so the file was kept");
         let response = engine.respond(&save).to_string();
         assert_eq!(response, format!("!\tscene_error\t{path}: {expected}\n\n"));
         assert_eq!(fs::read_to_string(&path).unwrap(), precious);
@@ -345,35 +351,97 @@ fn saving_replaces_scenes_and_nothing_else() {
 }
 
 #[test]
-fn a_save_that_fails_halfway_keeps_the_previous_scene() {
+fn load_and_save_agree_on_what_is_a_scene() {
+    let mut engine = engine(&[]);
+    let (save, path) = file("save", "header.scene");
+    let mut accepts = |source: &[u8]| {
+        let loaded = !load(&mut engine, "header.scene", source).starts_with('!');
+        let saved = !engine.respond(&save).to_string().starts_with('!');
+        assert_ne!(saved, fs::read(&path).unwrap() == source);
+        [loaded, saved]
+    };
+    for header in [
+        "corvus scene 1\r",
+        "  corvus scene 1",
+        "\u{feff}corvus scene 1",
+        "\u{feff}\t\u{3000}corvus scene 1\u{a0} \r",
+        &format!("{:9999}corvus scene 1{:9999}", "", ""),
+    ] {
+        let source = format!("{header}\nnext-id 7");
+        assert_eq!(accepts(source.as_bytes()), [true, true], "{header:?}");
+    }
+    for header in [
+        b"corvus scene planning notes".as_slice(),
+        b"corvus scene 2",
+        b"corvus scene 10",
+        b"corvus scene 1 # notes",
+        b"corvus scene 1\xff",
+        b"corvus scene 1\rnotes",
+        b"corvus scene",
+        b"\ncorvus scene 1",
+        b"\xef\xbb\xbf\xef\xbb\xbfcorvus scene 1",
+        b" \xef\xbb\xbfcorvus scene 1",
+    ] {
+        let source = [header, b"\nnext-id 7"].concat();
+        let name = String::from_utf8_lossy(header);
+        assert_eq!(accepts(&source), [false, false], "{name:?}");
+    }
+    // A broken scene can be replaced, wherever the mistake is.
+    for source in [b"corvus scene 1".as_slice(), b"corvus scene 1\n\xff"] {
+        assert_eq!(accepts(source), [false, true]);
+    }
+}
+
+#[test]
+fn a_save_that_fails_keeps_the_previous_scene_and_whatever_is_in_the_way() {
     let mut engine = engine(&[r#"{"cmd":"spawn"}"#]);
     let first = save(&mut engine, "interrupted.scene");
     let (save, path) = file("save", "interrupted.scene");
     let draft = format!("{path}.{}.tmp", std::process::id());
     assert!(!Path::new(&draft).exists());
-
-    // A folder in the place of the draft makes the write fail on every platform.
-    fs::create_dir_all(&draft).unwrap();
     run(&mut engine, &[r#"{"cmd":"spawn"}"#]);
-    let response = engine.respond(&save).to_string();
+
+    let problem = "already exists, and save needs this path for its draft";
+    let refused = format!("!\tscene_error\t{draft}: {problem}\n\n");
+    fs::write(&draft, "unrelated").unwrap();
+    assert_eq!(engine.respond(&save).to_string(), refused);
+    assert_eq!(fs::read_to_string(&draft).unwrap(), "unrelated");
+    fs::remove_file(&draft).unwrap();
+    fs::create_dir(&draft).unwrap();
+    assert_eq!(engine.respond(&save).to_string(), refused);
     fs::remove_dir(&draft).unwrap();
-    let expected = format!("!\tscene_error\t{path}: ");
-    assert!(response.starts_with(&expected), "{response}");
-    assert_eq!(fs::read_to_string(path).unwrap(), first);
+    assert_eq!(fs::read_to_string(&path).unwrap(), first);
+
+    // No file can be renamed to an empty path, so this fails once the draft is written.
+    let response = engine.respond(r#"{"cmd":"save","path":""}"#).to_string();
+    assert!(response.starts_with("!\tscene_error\t: "), "{response}");
+    let draft = format!(".{}.tmp", std::process::id());
+    assert!(!Path::new(&draft).exists());
 }
 
 #[test]
-fn a_world_that_no_scene_can_bring_back_is_not_saved() {
+fn a_spawn_past_the_last_id_changes_nothing_and_every_world_can_be_saved() {
+    let spawn = r#"{"cmd":"spawn","add":["Crate"]}"#;
+    let refused = "!\tout_of_ids\tno ids are left below 9007199254740992: save the scene, lower \
+        next-id and the ids above it, and load it\n\n";
+    let full = "corvus scene 1\n\nnext-id 9007199254740992\n";
     let mut engine = engine(&[]);
-    let last = "corvus scene 1\n\nnext-id 9007199254740992\n";
-    load(&mut engine, "last_id.scene", last.as_bytes());
-    assert_eq!(save(&mut engine, "last_id.scene"), last);
+    load(&mut engine, "last_id.scene", full.as_bytes());
+    let before = everything(&mut engine);
+    assert_eq!(engine.respond(spawn).to_string(), refused);
+    assert_eq!(everything(&mut engine), before);
+    assert_eq!(save(&mut engine, "last_id.scene"), full);
 
-    run(&mut engine, &[r#"{"cmd":"spawn"}"#]);
-    let (save, path) = file("save", "last_id.scene");
-    let expected = "!\tscene_error\tnext-id cannot exceed 9007199254740992\n\n";
-    assert_eq!(engine.respond(&save).to_string(), expected);
-    assert_eq!(fs::read_to_string(path).unwrap(), last);
+    let one_left = b"corvus scene 1\nnext-id 9007199254740991";
+    load(&mut engine, "last_id.scene", one_left);
+    assert_eq!(run(&mut engine, &[spawn]), "+\t9007199254740991\tCrate");
+    let before = everything(&mut engine);
+    assert_eq!(engine.respond(spawn).to_string(), refused);
+    assert_eq!(everything(&mut engine), before);
+    let saved = save(&mut engine, "last_id.scene");
+    assert_eq!(saved, format!("{full}\nentity 9007199254740991\n  Crate\n"));
+    assert_eq!(load(&mut engine, "last_id.scene", saved.as_bytes()), "");
+    assert_eq!(everything(&mut engine), before);
 }
 
 #[test]

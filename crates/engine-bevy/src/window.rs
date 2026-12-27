@@ -103,8 +103,9 @@ impl Keys {
 /// Turns the keys that are down, and the time that passes, into steps of the game.
 struct Pace {
     keys: Keys,
-    /// The actions of all keys that were down since the last step, even if only for a moment.
-    held: BTreeSet<String>,
+    /// The actions of the keys pressed since the last step. The next one holds them even if the keys are
+    /// up again by then.
+    pending: BTreeSet<String>,
     behind: Duration,
 }
 
@@ -112,7 +113,7 @@ impl Pace {
     fn new(keys: Keys) -> Self {
         Self {
             keys,
-            held: BTreeSet::new(),
+            pending: BTreeSet::new(),
             behind: Duration::ZERO,
         }
     }
@@ -124,14 +125,15 @@ impl Pace {
             down.map(|(_, action)| action.clone()).collect()
         };
         let down = actions(&|key| keys.pressed(key));
-        self.held.extend(actions(&|key| keys.just_pressed(key)));
-        self.held.extend(down.iter().cloned());
+        self.pending.extend(actions(&|key| keys.just_pressed(key)));
 
         self.behind += passed;
         let mut steps = Vec::new();
         while self.behind >= STEP && steps.len() < MOST_STEPS {
             self.behind -= STEP;
-            steps.push(mem::replace(&mut self.held, down.clone()));
+            let mut held = mem::take(&mut self.pending);
+            held.extend(down.iter().cloned());
+            steps.push(held);
         }
         self.behind = self.behind.min(STEP);
         steps
@@ -277,6 +279,42 @@ mod tests {
             steps(&mut pace, &keys, STEP * 2),
             [vec!["Jump".to_owned()], none]
         );
+        assert_eq!(steps(&mut pace, &keys, STEP), [[""; 0]]);
+    }
+
+    #[test]
+    fn a_step_after_the_release_does_not_hold_the_action() {
+        let mut pace = Pace::new(Keys::default());
+        let mut keys = ButtonInput::default();
+        // With a step in the call that sees the release, and without one.
+        for passed in [STEP, STEP / 2] {
+            keys.press(KeyCode::Space);
+            assert_eq!(steps(&mut pace, &keys, STEP * 2), [["Jump"]; 2]);
+            keys.clear();
+            keys.release(KeyCode::Space);
+            let on_release = steps(&mut pace, &keys, passed);
+            keys.clear();
+            let later = steps(&mut pace, &keys, STEP * 2 - passed);
+            assert_eq!([on_release, later].concat(), [[""; 0]; 2]);
+        }
+    }
+
+    #[test]
+    fn a_press_that_no_step_saw_is_held_in_the_next_one() {
+        for time_after_release in [Duration::ZERO, STEP / 2] {
+            let mut pace = Pace::new(Keys::default());
+            let mut keys = ButtonInput::default();
+            keys.press(KeyCode::Space);
+            assert!(steps(&mut pace, &keys, STEP / 2).is_empty());
+            keys.clear();
+            assert!(steps(&mut pace, &keys, Duration::ZERO).is_empty());
+            keys.release(KeyCode::Space);
+            let on_release = steps(&mut pace, &keys, STEP / 2 - time_after_release);
+            keys.clear();
+            let later = steps(&mut pace, &keys, time_after_release);
+            assert_eq!([on_release, later].concat(), [["Jump"]]);
+            assert_eq!(steps(&mut pace, &keys, STEP), [[""; 0]]);
+        }
     }
 
     #[test]
@@ -291,7 +329,6 @@ mod tests {
         assert_eq!(steps(&mut pace, &keys, STEP), [["MoveLeft"]]);
         assert_eq!(steps(&mut pace, &keys, STEP), [["MoveLeft"]]);
         keys.release(KeyCode::ArrowLeft);
-        steps(&mut pace, &keys, STEP);
         assert_eq!(steps(&mut pace, &keys, STEP), [[""; 0]]);
     }
 
