@@ -145,6 +145,10 @@ impl WorldBackend for MemoryBackend {
         components.get(&path.component)?.get(&path.field).cloned()
     }
 
+    fn next_id(&self) -> EntityId {
+        self.state.next_id
+    }
+
     fn spawn(&mut self, components: &Components) -> Result<EntityId, RejectedValue> {
         accept(components)?;
         let id = self.state.next_id;
