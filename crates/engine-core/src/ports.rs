@@ -44,6 +44,9 @@ pub trait WorldBackend: AssetStore {
     /// One value of what [`read`](Self::read) returns. Scripts do this many times per frame.
     fn read_field(&self, id: EntityId, path: &FieldPath) -> Option<ComponentValue>;
 
+    /// The id that the next [`spawn`](Self::spawn) assigns.
+    fn next_id(&self) -> EntityId;
+
     /// Assigns the next id in sequence, so that replays name entities identically.
     fn spawn(&mut self, components: &Components) -> Result<EntityId, RejectedValue>;
 

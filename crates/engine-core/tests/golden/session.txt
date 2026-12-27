@@ -243,7 +243,7 @@ id	Enemy.hp	Enemy.name	Enemy.speed
 !	script_error	this engine cannot run scripts
 
 > {"cmd":"save","path":"tests/golden/session.txt"}
-!	scene_error	tests/golden/session.txt: exists and is not a scene, so it was kept
+!	scene_error	tests/golden/session.txt: not a scene, the first line has to be `corvus scene 1`, so the file was kept
 
 > {"cmd":"load","path":"tests/golden/session.txt"}
 !	scene_error	tests/golden/session.txt:1: not a scene, the first line has to be `corvus scene 1`
