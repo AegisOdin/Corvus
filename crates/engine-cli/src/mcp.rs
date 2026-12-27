@@ -3,11 +3,17 @@
 //! Version 2026-07-28 of MCP dropped the handshake. Every request now names the version it follows.
 //! Clients of earlier versions open with `initialize`, and this server answers both kinds.
 
-use std::io::{self, BufRead, Write};
+use std::{
+    fmt,
+    io::{self, BufRead, Write},
+};
 
 use engine_protocol::{Failure, Response, Trace};
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde::{
+    Deserialize, Deserializer,
+    de::{MapAccess, Visitor},
+};
+use serde_json::{Value, json, value::RawValue};
 
 use crate::Corvus;
 
@@ -61,6 +67,49 @@ pub fn serve(corvus: Corvus) -> io::Result<()> {
     Ok(())
 }
 
+/// A JSON object whose values are still the text that the client sent. A `Value` would keep only the last
+/// of two fields with the same name, and hide from the parser of commands what was wrong with them.
+#[derive(Default)]
+struct Object<'a>(Vec<(String, &'a RawValue)>);
+
+impl<'de> Deserialize<'de> for Object<'de> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Fields;
+
+        impl<'de> Visitor<'de> for Fields {
+            type Value = Object<'de>;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("an object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut fields = Vec::new();
+                while let Some(field) = map.next_entry()? {
+                    fields.push(field);
+                }
+                Ok(Object(fields))
+            }
+        }
+
+        deserializer.deserialize_map(Fields)
+    }
+}
+
+impl<'a> Object<'a> {
+    /// Returns nothing if the field is missing or is no `T`. Whoever sends it twice made a mistake that
+    /// the server cannot resolve.
+    fn get<T: Deserialize<'a>>(&self, name: &str) -> Result<Option<T>, Value> {
+        let mut values = self.0.iter().filter(|(field, _)| field == name);
+        let value = values.next();
+        if values.next().is_some() {
+            let problem = format!("duplicate field `{name}`");
+            return Err(rejection(INVALID_REQUEST, problem));
+        }
+        Ok(value.and_then(|(_, value)| serde_json::from_str(value.get()).ok()))
+    }
+}
+
 struct Server {
     corvus: Corvus,
     /// Whether the client opened with `initialize`.
@@ -74,37 +123,48 @@ type Outcome = Result<Value, Value>;
 impl Server {
     /// Notifications get no answer, not even when they make no sense.
     fn answer(&mut self, line: &[u8]) -> Option<Value> {
-        let message: Value = match serde_json::from_slice(line) {
+        let message: &RawValue = match serde_json::from_slice(line) {
             Ok(message) => message,
             Err(error) => return Some(envelope(None, Err(rejection(PARSE_ERROR, error)))),
         };
-        let method = message["method"].as_str();
-        let id = message.get("id");
-        if method.is_some() && id.is_none() {
+        // What is no object lacks every field of a request.
+        let message: Object = serde_json::from_str(message.get()).unwrap_or_default();
+        let method = message.get::<String>("method");
+        let has_id = message.0.iter().any(|(field, _)| field == "id");
+        if !has_id && !matches!(method, Ok(None)) {
             return None;
         }
-        let id = id.filter(|it| it.is_string() || it.is_i64() || it.is_u64());
-        let outcome = match method {
-            Some(method) if id.is_some() && message["jsonrpc"] == "2.0" => {
-                self.handle(method, &message["params"])
+        let id = message.get::<Value>("id");
+        let usable_id = id.clone().unwrap_or_default();
+        let usable_id = usable_id.filter(|it| it.is_string() || it.is_i64() || it.is_u64());
+        let outcome = id.and(method).and_then(|method| {
+            let version: Option<String> = message.get("jsonrpc")?;
+            let params: Option<Object> = message.get("params")?;
+            match method {
+                Some(method) if usable_id.is_some() && version.as_deref() == Some("2.0") => {
+                    self.handle(&method, &params.unwrap_or_default())
+                }
+                _ => Err(rejection(
+                    INVALID_REQUEST,
+                    "expected one JSON-RPC 2.0 request, whose id is a string or an integer",
+                )),
             }
-            _ => Err(rejection(
-                INVALID_REQUEST,
-                "expected one JSON-RPC 2.0 request, whose id is a string or an integer",
-            )),
-        };
-        Some(envelope(id, outcome))
+        });
+        Some(envelope(usable_id.as_ref(), outcome))
     }
 
-    fn handle(&mut self, method: &str, params: &Value) -> Outcome {
-        let meta = &params["_meta"];
-        let stateless = match meta["io.modelcontextprotocol/protocolVersion"].as_str() {
+    fn handle(&mut self, method: &str, params: &Object) -> Outcome {
+        let meta: Object = params.get("_meta")?.unwrap_or_default();
+        let version: Option<String> = meta.get("io.modelcontextprotocol/protocolVersion")?;
+        let capabilities: Option<Object> =
+            meta.get("io.modelcontextprotocol/clientCapabilities")?;
+        let stateless = match version {
             Some(version) if version != STATELESS_VERSION => {
                 let mut error = rejection(UNSUPPORTED_VERSION, "unsupported protocol version");
                 error["data"] = json!({"supported": versions(), "requested": version});
                 return Err(error);
             }
-            Some(_) if meta["io.modelcontextprotocol/clientCapabilities"].is_object() => true,
+            Some(_) if capabilities.is_some() => true,
             None if self.greeted || matches!(method, "initialize" | "ping") => false,
             _ => {
                 return Err(rejection(
@@ -115,7 +175,7 @@ impl Server {
             }
         };
         let mut result = match method {
-            "initialize" if !stateless => self.initialize(params),
+            "initialize" if !stateless => self.initialize(params)?,
             "ping" if !stateless => json!({}),
             "server/discover" if stateless => {
                 json!({"supportedVersions": versions(), "capabilities": {"tools": {}}})
@@ -140,27 +200,29 @@ impl Server {
     }
 
     /// A client that wants a version unknown here gets the newest one and decides whether to go on.
-    fn initialize(&mut self, params: &Value) -> Value {
+    fn initialize(&mut self, params: &Object) -> Outcome {
+        let requested: Option<String> = params.get("protocolVersion")?;
         self.greeted = true;
         let version = HANDSHAKE_VERSIONS
             .into_iter()
-            .find(|it| params["protocolVersion"] == *it)
+            .find(|it| requested.as_deref() == Some(it))
             .unwrap_or(HANDSHAKE_VERSIONS[0]);
-        json!({
+        Ok(json!({
             "protocolVersion": version,
             "capabilities": {"tools": {}},
             "serverInfo": server_info(),
-        })
+        }))
     }
 
-    fn call(&mut self, params: &Value) -> Outcome {
-        let no_arguments = json!({});
-        let arguments = match &params["arguments"] {
-            Value::Null => &no_arguments,
-            arguments if arguments.is_object() => arguments,
+    fn call(&mut self, params: &Object) -> Outcome {
+        let arguments: Option<&RawValue> = params.get("arguments")?;
+        let arguments = match arguments.map(RawValue::get) {
+            None | Some("null") => "{}",
+            Some(arguments) if arguments.starts_with('{') => arguments,
             _ => return Err(rejection(INVALID_PARAMS, "arguments must be an object")),
         };
-        let result = match params["name"].as_str() {
+        let name: Option<String> = params.get("name")?;
+        let result = match name.as_deref() {
             Some("run") => self.run(arguments),
             Some("help") => help(arguments),
             Some(name) => {
@@ -176,16 +238,17 @@ impl Server {
     /// Stops at the first error. Stdio goes on, but there an agent can read each answer before it sends
     /// the next command. Here it cannot, and if `load` rejects a scene for a typo, a `save` to the same
     /// file would replace the level with an empty one.
-    fn run(&mut self, arguments: &Value) -> Result<String, String> {
+    fn run(&mut self, arguments: &str) -> Result<String, String> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
-        struct Arguments {
-            commands: Vec<Value>,
+        struct Arguments<'a> {
+            #[serde(borrow)]
+            commands: Vec<&'a RawValue>,
         }
-        let Arguments { commands } = Arguments::deserialize(arguments).map_err(bad_arguments)?;
+        let Arguments { commands } = parse(arguments)?;
         let mut text = String::new();
         for (index, command) in commands.iter().enumerate() {
-            let response = self.corvus.respond(&command.to_string());
+            let response = self.corvus.respond(command.get());
             // Many responses are empty, so without these lines nobody could tell which is which.
             text += &format!("> {index}\n{response}");
             if matches!(
@@ -207,13 +270,13 @@ impl Server {
     }
 }
 
-fn help(arguments: &Value) -> Result<String, String> {
+fn help(arguments: &str) -> Result<String, String> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Arguments {
         topic: String,
     }
-    let Arguments { topic } = Arguments::deserialize(arguments).map_err(bad_arguments)?;
+    let Arguments { topic } = parse(arguments)?;
     include_str!("../../../README.md")
         .split("\n## ")
         .find_map(|section| section.strip_prefix(&topic)?.strip_prefix('\n'))
@@ -270,6 +333,14 @@ fn versions() -> Vec<&'static str> {
 
 fn server_info() -> Value {
     json!({"name": "corvus", "version": env!("CARGO_PKG_VERSION")})
+}
+
+fn parse<'a, T: Deserialize<'a>>(arguments: &'a str) -> Result<T, String> {
+    serde_json::from_str(arguments).map_err(|error| {
+        // As in the errors of commands, the position is only noise.
+        let text = error.to_string();
+        bad_arguments(text.split(" at line ").next().unwrap_or(&text))
+    })
 }
 
 /// Looks like the errors of the engine, so that a model learns only one format.

@@ -71,9 +71,17 @@ impl Client {
         self.exchange(&request.to_string())["result"].take()
     }
 
-    /// The text of the result, as an error if the client would show it as one.
     fn call(&mut self, tool: &str, arguments: Value) -> Result<String, String> {
-        let result = self.request("tools/call", json!({"name": tool, "arguments": arguments}));
+        self.call_with(tool, &arguments.to_string())
+    }
+
+    /// Sends the arguments as they are, where a `Value` would drop repeated fields. Returns the text of the
+    /// result, as an error if the client would show it as one.
+    fn call_with(&mut self, tool: &str, arguments: &str) -> Result<String, String> {
+        let meta = &self.meta;
+        let result = &self.exchange(&format!(
+            r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"{tool}","arguments":{arguments},"_meta":{meta}}}}}"#
+        ))["result"];
         let text = result["content"][0]["text"].as_str().unwrap().to_owned();
         if result["isError"].as_bool().unwrap() {
             Err(text)
@@ -83,11 +91,11 @@ impl Client {
     }
 
     fn run<'a>(&mut self, commands: impl IntoIterator<Item = &'a str>) -> Result<String, String> {
-        let commands: Vec<Value> = commands
-            .into_iter()
-            .map(|command| serde_json::from_str(command).unwrap())
-            .collect();
-        self.call("run", json!({"commands": commands}))
+        let commands: Vec<_> = commands.into_iter().collect();
+        self.call_with(
+            "run",
+            &format!(r#"{{"commands":[{}]}}"#, commands.join(",")),
+        )
     }
 }
 
@@ -164,6 +172,68 @@ fn the_first_error_ends_a_call() {
 }
 
 #[test]
+fn a_command_that_repeats_a_field_does_nothing() {
+    let mut client = Client::start(env!("CARGO_TARGET_TMPDIR"));
+    let spawn = r#"{"cmd":"spawn"}"#;
+    client.run([spawn, spawn]).unwrap();
+    let answer = client.run([r#"{"cmd":"despawn","id":1,"id":2}"#, spawn]);
+    assert_eq!(
+        answer.unwrap_err(),
+        "> 0\n!\tbad_command\tduplicate field `id`\n\n> 1 and later did not run\n"
+    );
+    let entities = client.run([r#"{"cmd":"query"}"#]).unwrap();
+    assert_eq!(entities, "> 0\nid\n1\n2\n\n");
+}
+
+#[test]
+fn odd_commands_get_the_answers_of_stdio() {
+    let commands = [
+        r#"{"cmd":"spawn","fields":{"Transform.pos":[1,2,3],"Transform.pos":[4,5,6]}}"#,
+        r#"{"cmd":"spawn","fields":{"Transform.pos":[0.12345678901234567890,1e-400,-0]}}"#,
+        r#"{"cmd":"query","select":["Transform.pos"]}"#,
+        r#"{"cmd":"despawn","id":1,"id":2}"#,
+        r#"{"cmd":"despawn","id":1,"\u0069d":2}"#,
+        r#"{"cmd":"snapshot","cmd":"despawn","id":1}"#,
+        r#"{"cmd":"query","near":{"at":[0,0,0],"radius":1,"radius":9}}"#,
+        r#"{"cmd":"despawn","id":1.0}"#,
+        r#"{"cmd":"despawn","id":18446744073709551615}"#,
+        r#"{"cmd":"despawn","id":18446744073709551616}"#,
+        r#"{"cmd":"despawn","id":1e999}"#,
+        r#"{"cmd":"despawn","id":1,"force":true}"#,
+        r#"{ "cmd" : "despawn" , "id" : 1 , "force" : 1e999 }"#,
+        r#"{"cmd":"load","path":"\ud800"}"#,
+        r#"{"id":1}"#,
+        "{}",
+        "[]",
+        "null",
+        "7",
+        r#""despawn""#,
+        r#"{"cmd":"query","select":["Transform.pos"]}"#,
+    ];
+    let mut stdio = Command::new(env!("CARGO_BIN_EXE_corvus"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = stdio.stdin.take().unwrap();
+    input.write_all(commands.join("\n").as_bytes()).unwrap();
+    drop(input);
+    let output = stdio.wait_with_output().unwrap().stdout;
+    let output = String::from_utf8(output).unwrap();
+    let mut expected = output.split_inclusive("\n\n");
+
+    let mut client = Client::start(env!("CARGO_TARGET_TMPDIR"));
+    for command in commands {
+        let expected = expected.next().unwrap();
+        let answer = client.run([command]);
+        assert_eq!(answer.is_err(), expected.starts_with('!'), "{command}");
+        let (Ok(answer) | Err(answer)) = answer;
+        assert_eq!(answer, format!("> 0\n{expected}"), "{command}");
+    }
+    assert_eq!(expected.next(), None);
+}
+
+#[test]
 fn the_model_reads_what_is_wrong_with_its_arguments() {
     let mut client = Client::start(env!("CARGO_TARGET_TMPDIR"));
     let command = json!({"cmd": "snapshot"});
@@ -188,6 +258,20 @@ fn the_model_reads_what_is_wrong_with_its_arguments() {
     ] {
         let answer = client.call(tool, arguments).unwrap_err();
         assert_eq!(answer, format!("!\tbad_arguments\t{problem}\n\n"));
+    }
+    for (tool, arguments, field) in [
+        (
+            "run",
+            r#"{"commands":[{"cmd":"snapshot"}],"commands":[]}"#,
+            "commands",
+        ),
+        ("help", r#"{"topic":"Models","topic":"Scenes"}"#, "topic"),
+    ] {
+        let answer = client.call_with(tool, arguments).unwrap_err();
+        assert_eq!(
+            answer,
+            format!("!\tbad_arguments\tduplicate field `{field}`\n\n")
+        );
     }
     // Nothing ran, or this snapshot would not be the first.
     let answer = client.call("run", json!({"commands": [command, "two\nlines"]}));
@@ -295,6 +379,49 @@ fn versions_are_negotiated() {
     let result = client.exchange(early)["result"].take();
     let fields: Vec<_> = result.as_object().unwrap().keys().collect();
     assert_eq!(fields, ["tools"]);
+}
+
+#[test]
+fn a_request_that_repeats_a_field_does_nothing() {
+    let mut client = Client::start_with_handshake(env!("CARGO_TARGET_TMPDIR"));
+    let run = r#""name":"run","arguments":{"commands":[{"cmd":"snapshot"}]}"#;
+    let version = r#""io.modelcontextprotocol/protocolVersion":"2026-07-28""#;
+    for (fields, field) in [
+        (format!(r#""id":8,"params":{{{run}}}"#), "id"),
+        (format!(r#""jsonrpc":"2.0","params":{{{run}}}"#), "jsonrpc"),
+        (
+            format!(r#""method":"tools/call","params":{{{run}}}"#),
+            "method",
+        ),
+        (format!(r#""params":{{}},"params":{{{run}}}"#), "params"),
+        (format!(r#""params":{{"name":"help",{run}}}"#), "name"),
+        (
+            format!(r#""params":{{"arguments":{{}},{run}}}"#),
+            "arguments",
+        ),
+        (
+            format!(r#""params":{{"_meta":{{}},"_meta":{{}},{run}}}"#),
+            "_meta",
+        ),
+        (
+            format!(r#""params":{{"_meta":{{{version},{version}}},{run}}}"#),
+            "io.modelcontextprotocol/protocolVersion",
+        ),
+    ] {
+        // Still a notification, so the next answer is the one to the request.
+        client.send(&format!(
+            r#"{{"jsonrpc":"2.0","method":"tools/call","method":"tools/call","params":{{{run}}}}}"#
+        ));
+        let answer = client.exchange(&format!(
+            r#"{{"jsonrpc":"2.0","id":7,"method":"tools/call",{fields}}}"#
+        ));
+        let error = json!({"code": -32600, "message": format!("duplicate field `{field}`")});
+        assert_eq!(answer["error"], error);
+        let id = if field == "id" { Value::Null } else { json!(7) };
+        assert_eq!(answer.get("id").unwrap_or(&Value::Null), &id, "{field}");
+    }
+    let answer = client.run([r#"{"cmd":"snapshot"}"#]).unwrap();
+    assert_eq!(answer, "> 0\nsnapshot\t1\n\n");
 }
 
 #[test]
