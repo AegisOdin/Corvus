@@ -110,8 +110,14 @@ pub(crate) fn with_frame(
             scope,
             &world,
             "raycast",
-            |_, (Point(from), Point(dir), max): (Point, Point, Option<f32>)| {
-                let hit = frame.borrow().world.raycast(&Ray { from, dir, max });
+            |_, (Point(from), Point(dir), max, ignore): (Point, Point, Option<f32>, Option<Id>)| {
+                let ray = Ray {
+                    from,
+                    dir,
+                    max,
+                    ignore: ignore.map(|Id(id)| id),
+                };
+                let hit = frame.borrow().world.raycast(&ray);
                 let hit = hit.map_err(Error::runtime)?;
                 Ok(hit.map_or((None, None, None), |hit| {
                     (Some(hit.id.0), Some(hit.distance), Some(Point(hit.point)))

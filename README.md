@@ -134,7 +134,7 @@ function on_trigger(sensor, body) end -- a body entered a sensor
 | `world.has(id, component)`, `world.add(id, component)`, `world.remove(id, component)` | |
 | `world.spawn({ Transform = { pos = vector.create(0, 5, 0) }, Enemy = {} })` | The new id |
 | `world.despawn(id)` | |
-| `world.raycast(from, dir, max)` | Id, distance and point of the nearest solid, or `nil` |
+| `world.raycast(from, dir, max, ignore)` | Id, distance and point of the nearest solid, or `nil`. The last two are optional: how far to look, and the id of an entity that the ray passes through |
 | `held("Jump")` | Whether the input is held in this frame |
 | `signal("Reached", "Goal")` | Adds `Reached(Goal)` to the trace of whoever watches `Reached` |
 | `print(...)` | Always added to the trace |

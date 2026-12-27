@@ -279,6 +279,22 @@ fn raycast_finds_the_nearest_solid_as_last_edited() {
 }
 
 #[test]
+fn a_ray_can_ignore_the_body_that_casts_it() {
+    let mut engine = engine(&[
+        r#"{"cmd":"spawn","fields":{"Collider.size":[1,1,1],"Transform.pos":[0,5,0]}}"#,
+        r#"{"cmd":"spawn","fields":{"Collider.size":[40,1,40]}}"#,
+    ]);
+    let mut cast = |ignore: &str| {
+        let ray = format!(r#"{{"cmd":"raycast","from":[0,5,0],"dir":[0,-1,0]{ignore}}}"#);
+        run(&mut engine, &[&ray])
+    };
+    assert_eq!(cast(""), "hit\t1\t0\t0,5,0");
+    assert_eq!(cast(r#","ignore":1"#), "hit\t2\t4.5\t0,0.5,0");
+    assert_eq!(cast(r#","ignore":1,"max":4"#), "");
+    assert_eq!(cast(r#","ignore":9"#), "hit\t1\t0\t0,5,0");
+}
+
+#[test]
 fn written_values_read_back_exactly() {
     for fields in [
         r#""Transform.pos":[0.1,-2.7,1e-3],"Transform.rot":[10,200,-33.3]"#,

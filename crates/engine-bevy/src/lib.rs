@@ -105,7 +105,7 @@ impl WorldBackend for BevyBackend {
         let dir = vector(ray.dir).normalize();
         let max = ray.max.unwrap_or(f32::MAX);
         let hits = self.iter().filter_map(|(id, entity)| {
-            if entity.contains::<Sensor>() {
+            if ray.ignore == Some(id) || entity.contains::<Sensor>() {
                 return None;
             }
             let (transform, collider) = entity.get_components::<(&Transform, &Collider)>().ok()?;

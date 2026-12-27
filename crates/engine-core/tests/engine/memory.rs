@@ -113,6 +113,7 @@ impl WorldBackend for MemoryBackend {
     fn raycast(&self, ray: &Ray) -> Option<Hit> {
         let crates = self.find("Crate").into_iter();
         crates
+            .filter(|(id, _)| ray.ignore != Some(*id))
             .map(|(id, at)| (id, at.x - 0.5 - ray.from.x))
             .filter(|(_, distance)| {
                 ray.dir.x > 0.0 && (0.0..=ray.max.unwrap_or(f32::MAX)).contains(distance)
