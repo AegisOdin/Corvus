@@ -1,6 +1,8 @@
 use std::fmt;
 
-use crate::value::{ComponentValue, Components, EntityId, FieldPath, SnapshotId, write_escaped};
+use crate::value::{
+    ComponentValue, Components, EntityId, FieldPath, SnapshotId, Vec3, write_escaped,
+};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Response {
@@ -10,6 +12,8 @@ pub enum Response {
         select: Vec<FieldPath>,
         rows: Vec<Row>,
     },
+    /// Prints nothing for a miss.
+    Raycast(Option<Hit>),
     Diff(Vec<Change>),
     Trace(Vec<TraceEvent>),
     Snapshot(SnapshotId),
@@ -24,6 +28,13 @@ pub enum Response {
 pub struct Row {
     pub id: EntityId,
     pub values: Vec<ComponentValue>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Hit {
+    pub id: EntityId,
+    pub distance: f32,
+    pub point: Vec3,
 }
 
 /// New entities and components are listed by name only. Their values are one `query` away, and
@@ -97,6 +108,12 @@ impl fmt::Display for Response {
                     }
                     writeln!(f)?;
                 }
+            }
+            Self::Raycast(None) => {}
+            Self::Raycast(Some(hit)) => {
+                let distance = ComponentValue::Float(hit.distance);
+                let point = ComponentValue::Vec3(hit.point);
+                writeln!(f, "hit\t{}\t{distance}\t{point}", hit.id)?;
             }
             Self::Diff(changes) => {
                 for change in changes {

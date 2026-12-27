@@ -4,8 +4,8 @@ Corvus is an open source, local-first game engine that AI agents operate through
 protocol. Agents build, inspect, edit and playtest a game without a window or a GPU; people open the
 same game in a window and play it.
 
-> **Status: phase 2 of 5.** The protocol and the domain rules work and are tested against an
-> in-memory world. The Bevy backend does not exist yet, so `corvus` is still an empty binary. See the
+> **Status: phase 3 of 5.** Agents can already build a level from primitives and playtest it with real
+> physics over stdin and stdout. Scripts, rendering, assets, a window and MCP are still missing. See the
 > [roadmap](#roadmap).
 
 ## Vision
@@ -41,43 +41,65 @@ flowchart TD
 ## Quick start
 
 You need [rustup](https://rustup.rs), which installs the pinned toolchain, and a C++ compiler for
-Luau (Visual Studio Build Tools on Windows, `g++` or `clang` elsewhere). From a clone:
+Luau (Visual Studio Build Tools on Windows, `g++` or `clang` elsewhere). From a clone, load the example
+level:
 
 ```sh
-cargo test --workspace
+cat examples/platformer.jsonl | cargo run --release -p engine-cli
 ```
+
+`corvus` reads one JSON command per line and answers in TSV. A blank line ends each response. An empty
+response means success with nothing to report, and a line that starts with `!` is an error.
 
 ## Example session
 
-A level has a player (1), a crate at x = 6 (2) and a goal at x = 10 (3). The agent moves the crate,
-plays the level, sees that the scripted jump now ends in a collision, and undoes the change:
+The example level has a floor (1), a player (2), a crate (3) and a goal (4). The agent makes the crate
+taller, plays the level, sees that the scripted jump now hits the crate and never reaches the goal, and
+undoes the change:
 
 ```text
-> {"cmd":"query","select":["Transform.pos"],"with":["Crate"]}
-id	Transform.pos
-2	6,0,0
+> {"cmd":"query","select":["Collider.size","Transform.pos"],"without":["Controller"]}
+id	Collider.size	Transform.pos
+1	40,1,4	10,-0.5,0
+3	1,1,1	6,0.5,0
+4	1,2,4	12,1,0
 
 > {"cmd":"snapshot"}
 snapshot	1
 
-> {"cmd":"set","id":2,"fields":{"Transform.pos":[8,0,0]}}
-~	2	Transform.pos=8,0,0
+> {"cmd":"set","id":3,"fields":{"Collider.size":[1,3,1],"Transform.pos":[6,1.5,0]}}
+~	3	Collider.size=1,3,1	Transform.pos=6,1.5,0
 
-> {"cmd":"simulate","frames":180,"inputs":[["MoveRight",0,180],["Jump",40,41]],"watch":["Collision","Reached"]}
-75	Collision(1,2)
+> {"cmd":"simulate","frames":180,"inputs":[["MoveRight",0,180],["Jump",45,46]],"watch":["Collision","Trigger"]}
+0	Collision(1,2)
+63	Collision(2,3)
+119	Collision(1,2)
 
 > {"cmd":"rollback","snapshot":1}
-~	1	Transform.pos=0,0,0
-~	2	Transform.pos=6,0,0
+~	2	Transform.pos=0,0.9,0
+~	3	Collider.size=1,1,1	Transform.pos=6,0.5,0
 
-> {"cmd":"simulate","frames":180,"inputs":[["MoveRight",0,180],["Jump",40,41]],"watch":["Collision","Reached"]}
-99	Reached(Goal)
+> {"cmd":"simulate","frames":180,"inputs":[["MoveRight",0,180],["Jump",45,46]],"watch":["Collision","Trigger"]}
+0	Collision(1,2)
+119	Collision(1,2)
+135	Trigger(4,2)
 ```
 
-A test replays this session against the in-memory world, so it always matches the code. A blank line
-ends each response, and an empty response means success with nothing to report. The complete format is
-in the golden files of [`engine-protocol`](crates/engine-protocol/tests/golden) and
+A test replays this session against the real binary, so it always matches the code. The complete format
+is in the golden files of [`engine-protocol`](crates/engine-protocol/tests/golden) and
 [`engine-core`](crates/engine-core/tests/golden).
+
+## Built-in components
+
+| Component | Fields |
+| --- | --- |
+| `Transform` | `pos`; `rot` in degrees, applied as yaw (y), pitch (x), roll (z); `scale` |
+| `RigidBody` | `kind`: `dynamic`, `static` or `kinematic`; `vel` in m/s; `spin` in rad/s |
+| `Collider` | `shape`: `cuboid`, `sphere` or `capsule`; `size` of its bounding box; `sensor` |
+| `Controller` | `speed` and `jump` in m/s. Obeys `MoveLeft`, `MoveRight`, `MoveForward`, `MoveBack`, `Jump` |
+
+A collider without a `RigidBody` is a static obstacle. A sensor lets bodies through and reports
+`Trigger(sensor,body)`.
 
 ## Roadmap
 
@@ -85,9 +107,9 @@ in the golden files of [`engine-protocol`](crates/engine-protocol/tests/golden) 
 | --- | --- | --- |
 | 1 | Workspace, crate boundaries, docs, CI | Done |
 | 2 | Protocol, core traits, golden tests | Done |
-| 3 | Headless deterministic simulation, physics, queries, diffs, transactions | Next |
-| 4 | Luau scripting with hot reload, end-to-end platformer test | Planned |
-| 5 | PNG capture, glTF assets, audio, windowed mode | Planned |
+| 3 | Headless deterministic simulation, physics, queries, diffs, transactions, stdio | Done |
+| 4 | Luau scripting with hot reload, custom components, end-to-end platformer test | Next |
+| 5 | PNG capture, glTF assets, audio, windowed mode, scene files, MCP server | Planned |
 
 ## Contributing
 

@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use engine_protocol::{Components, EntityId, Event, FieldPath, Query, Row};
+use engine_protocol::{Components, EntityId, Event, FieldPath, Hit, Query, Ray, Row};
 
 use crate::world::WorldState;
 
@@ -22,12 +22,15 @@ pub trait WorldBackend {
     /// Returns matches in any order.
     fn query(&self, query: &Query) -> Vec<Row>;
 
+    /// Sees the world as last written, without waiting for a step.
+    fn raycast(&self, ray: &Ray) -> Option<Hit>;
+
     fn read(&self, id: EntityId) -> Option<Components>;
 
     /// Assigns the next id in sequence, so that replays name entities identically.
     fn spawn(&mut self, components: &Components) -> Result<EntityId, RejectedValue>;
 
-    /// Replaces the entity's components with exactly `components`.
+    /// Replaces the entity's components with `components` and whatever those require.
     fn write(&mut self, id: EntityId, components: &Components) -> Result<(), RejectedValue>;
 
     fn despawn(&mut self, id: EntityId);
@@ -41,7 +44,7 @@ pub trait WorldBackend {
 pub trait SimulationRunner {
     /// Discards everything `capture` does not report, such as contact caches. The run that follows
     /// may depend only on the captured state, the seed and the inputs.
-    fn begin(&mut self, seed: u64);
+    fn begin(&mut self, seed: u64) -> Result<(), RejectedValue>;
 
     /// Advances 1/60 s with the given actions held, and returns the events in a repeatable order.
     fn step(&mut self, held: &BTreeSet<&str>) -> Vec<Event>;

@@ -28,6 +28,8 @@ pub enum EngineError {
     InvalidNear,
     #[error("in_aabb needs finite corners with min no greater than max on every axis")]
     InvalidAabb,
+    #[error("raycast needs finite vectors, a dir other than zero and a max of 0 or more")]
+    InvalidRay,
     #[error("input {} [{},{}) is empty or outside the {frames} frame run", .span.action, .span.from, .span.until)]
     InvalidInput { span: InputSpan, frames: u32 },
 }
@@ -43,7 +45,7 @@ impl EngineError {
             Self::UnknownSnapshot(_) => "unknown_snapshot",
             Self::TypeMismatch { .. } => "type_mismatch",
             Self::NotFinite(_) | Self::Rejected(_) => "invalid_value",
-            Self::InvalidNear | Self::InvalidAabb => "invalid_query",
+            Self::InvalidNear | Self::InvalidAabb | Self::InvalidRay => "invalid_query",
             Self::InvalidInput { .. } => "invalid_input",
         }
     }

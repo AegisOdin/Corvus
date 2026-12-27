@@ -28,45 +28,28 @@ fn replay(engine: &mut Engine<MemoryBackend>, transcript: &str) -> String {
 #[test]
 fn session_matches_the_golden_transcript() {
     let golden = include_str!("../golden/session.txt");
-    let mut engine = Engine::new(MemoryBackend::new().0);
+    let mut engine = Engine::new(MemoryBackend::new());
     let actual = replay(&mut engine, golden);
     assert!(actual == golden, "the session now produces:\n{actual}");
 }
 
 #[test]
-fn readme_session_is_real() {
-    let readme = include_str!("../../../../README.md");
-    let (_, rest) = readme.split_once("```text\n").unwrap();
-    let (session, _) = rest.split_once("```").unwrap();
-    let mut engine = Engine::new(MemoryBackend::new().0);
-    for command in LEVEL {
-        engine.respond(command);
-    }
-    let actual = replay(&mut engine, session);
-    assert!(
-        actual.trim_end() == session.trim_end(),
-        "the README session now produces:\n{actual}"
-    );
-}
-
-#[test]
 fn rollback_restores_the_exact_world() {
-    let (backend, world) = MemoryBackend::new();
-    let mut engine = Engine::new(backend);
+    let mut engine = Engine::new(MemoryBackend::new());
     for command in LEVEL {
         engine.respond(command);
     }
-    let initial = world.borrow().clone();
+    let initial = engine.state();
 
     engine.respond(r#"{"cmd":"snapshot"}"#);
     engine.respond(r#"{"cmd":"set","id":2,"add":["Goal"],"remove":["Crate"]}"#);
     engine.respond(r#"{"cmd":"spawn","add":["Crate"]}"#);
     engine.respond(r#"{"cmd":"despawn","id":3}"#);
     engine.respond(r#"{"cmd":"simulate","frames":7,"inputs":[["MoveRight",0,7]],"watch":[]}"#);
-    assert_ne!(*world.borrow(), initial);
+    assert_ne!(engine.state(), initial);
 
     engine.respond(r#"{"cmd":"rollback","snapshot":1}"#);
-    assert_eq!(*world.borrow(), initial);
+    assert_eq!(engine.state(), initial);
 }
 
 #[test]

@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use engine_protocol::{
     Change, Command, Components, EntityId, Query, Response, Simulation, SnapshotId, TraceEvent,
+    Vec3,
 };
 
 use crate::{
@@ -27,6 +28,11 @@ impl<B: WorldBackend + SimulationRunner> Engine<B> {
         }
     }
 
+    /// The exact world, where protocol output is rounded.
+    pub fn state(&self) -> WorldState {
+        self.backend.capture()
+    }
+
     /// Answers one line of JSONL. Failures become error responses, so a session survives them.
     pub fn respond(&mut self, line: &str) -> Response {
         Command::parse(line)
@@ -42,6 +48,17 @@ impl<B: WorldBackend + SimulationRunner> Engine<B> {
         match command {
             Command::Schema {} => Ok(Response::Schema(self.backend.schema().clone())),
             Command::Query(query) => self.query(query),
+            Command::Raycast(ray) => {
+                let Vec3 { x, y, z } = ray.dir;
+                // `is_normal` also rejects lengths that would overflow or vanish when normalized.
+                let valid = ray.from.is_finite()
+                    && (x * x + y * y + z * z).is_normal()
+                    && ray.max.is_none_or(|max| max.is_finite() && max >= 0.0);
+                if !valid {
+                    return Err(EngineError::InvalidRay);
+                }
+                Ok(Response::Raycast(self.backend.raycast(&ray)))
+            }
             Command::Spawn { add, fields } => {
                 let mut components = Components::new();
                 edit::apply(self.backend.schema(), &mut components, &add, &fields)?;
@@ -137,7 +154,7 @@ impl<B: WorldBackend + SimulationRunner> Engine<B> {
                 });
             }
         }
-        self.backend.begin(simulation.seed);
+        self.backend.begin(simulation.seed)?;
         let mut trace = Vec::new();
         for frame in 0..frames {
             let held: BTreeSet<_> = simulation

@@ -1,11 +1,9 @@
-use std::{
-    cell::RefCell,
-    collections::{BTreeMap, BTreeSet},
-    rc::Rc,
-};
+use std::collections::{BTreeMap, BTreeSet};
 
 use engine_core::{RejectedValue, SimulationRunner, WorldBackend, WorldState};
-use engine_protocol::{ComponentValue, Components, EntityId, Event, FieldPath, Query, Row, Vec3};
+use engine_protocol::{
+    ComponentValue, Components, EntityId, Event, FieldPath, Hit, Query, Ray, Row, Vec3,
+};
 
 const JUMP_FRAMES: u32 = 30;
 const STEP: f32 = 0.1;
@@ -14,20 +12,15 @@ const STEP: f32 = 0.1;
 /// in the air, and passing the goal raises `Reached(Goal)`.
 pub struct MemoryBackend {
     schema: Components,
-    state: Rc<RefCell<WorldState>>,
+    state: WorldState,
     airborne: u32,
     touching: Option<EntityId>,
 }
 
 impl MemoryBackend {
-    /// Also returns a handle to the world, so that tests can compare it exactly.
-    pub fn new() -> (Self, Rc<RefCell<WorldState>>) {
+    pub fn new() -> Self {
         let origin = ComponentValue::Vec3(Vec3::from([0.0; 3]));
-        let state = Rc::new(RefCell::new(WorldState {
-            next_id: EntityId(1),
-            entities: BTreeMap::new(),
-        }));
-        let backend = Self {
+        Self {
             schema: Components::from([
                 ("Crate".into(), BTreeMap::new()),
                 ("Goal".into(), BTreeMap::new()),
@@ -41,16 +34,21 @@ impl MemoryBackend {
                 ("Player".into(), BTreeMap::new()),
                 ("Transform".into(), BTreeMap::from([("pos".into(), origin)])),
             ]),
-            state: Rc::clone(&state),
+            state: WorldState {
+                next_id: EntityId(1),
+                entities: BTreeMap::new(),
+            },
             airborne: 0,
             touching: None,
-        };
-        (backend, state)
+        }
     }
 
     fn find(&self, tag: &str) -> Vec<(EntityId, Vec3)> {
-        let state = self.state.borrow();
-        let tagged = state.entities.iter().filter(|(_, it)| it.contains_key(tag));
+        let tagged = self
+            .state
+            .entities
+            .iter()
+            .filter(|(_, it)| it.contains_key(tag));
         tagged
             .filter_map(|(&id, it)| Some((id, position(it)?)))
             .collect()
@@ -84,25 +82,15 @@ impl WorldBackend for MemoryBackend {
 
     fn query(&self, query: &Query) -> Vec<Row> {
         let in_range = |components: &Components| {
-            if query.near.is_none() && query.in_aabb.is_none() {
-                return true;
-            }
-            let Some(Vec3 { x, y, z }) = position(components) else {
-                return false;
-            };
-            let near = query.near.is_none_or(|near| {
-                let (dx, dy, dz) = (x - near.at.x, y - near.at.y, z - near.at.z);
-                dx * dx + dy * dy + dz * dz <= near.radius * near.radius
-            });
-            let in_aabb = query.in_aabb.is_none_or(|aabb| {
-                (aabb.min.x..=aabb.max.x).contains(&x)
-                    && (aabb.min.y..=aabb.max.y).contains(&y)
-                    && (aabb.min.z..=aabb.max.z).contains(&z)
-            });
-            near && in_aabb
+            let at = position(components);
+            query
+                .near
+                .is_none_or(|near| at.is_some_and(|at| near.contains(at)))
+                && query
+                    .in_aabb
+                    .is_none_or(|aabb| at.is_some_and(|at| aabb.contains(at)))
         };
-        let state = self.state.borrow();
-        let matches = state.entities.iter().filter(|(_, components)| {
+        let matches = self.state.entities.iter().filter(|(_, components)| {
             query.with.iter().all(|name| components.contains_key(name))
                 && !query.without.iter().any(|it| components.contains_key(it))
                 && in_range(components)
@@ -121,46 +109,62 @@ impl WorldBackend for MemoryBackend {
             .collect()
     }
 
+    /// Crates are the only solids, and only rays along +x can hit them.
+    fn raycast(&self, ray: &Ray) -> Option<Hit> {
+        let crates = self.find("Crate").into_iter();
+        crates
+            .map(|(id, at)| (id, at.x - 0.5 - ray.from.x))
+            .filter(|(_, distance)| {
+                ray.dir.x > 0.0 && (0.0..=ray.max.unwrap_or(f32::MAX)).contains(distance)
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(id, distance)| Hit {
+                id,
+                distance,
+                point: Vec3 {
+                    x: ray.from.x + distance,
+                    ..ray.from
+                },
+            })
+    }
+
     fn read(&self, id: EntityId) -> Option<Components> {
-        self.state.borrow().entities.get(&id).cloned()
+        self.state.entities.get(&id).cloned()
     }
 
     fn spawn(&mut self, components: &Components) -> Result<EntityId, RejectedValue> {
         accept(components)?;
-        let mut state = self.state.borrow_mut();
-        let id = state.next_id;
-        state.next_id = EntityId(id.0 + 1);
-        state.entities.insert(id, components.clone());
+        let id = self.state.next_id;
+        self.state.next_id = EntityId(id.0 + 1);
+        self.state.entities.insert(id, components.clone());
         Ok(id)
     }
 
     fn write(&mut self, id: EntityId, components: &Components) -> Result<(), RejectedValue> {
         accept(components)?;
-        self.state
-            .borrow_mut()
-            .entities
-            .insert(id, components.clone());
+        self.state.entities.insert(id, components.clone());
         Ok(())
     }
 
     fn despawn(&mut self, id: EntityId) {
-        self.state.borrow_mut().entities.remove(&id);
+        self.state.entities.remove(&id);
     }
 
     fn capture(&self) -> WorldState {
-        self.state.borrow().clone()
+        self.state.clone()
     }
 
     fn restore(&mut self, state: &WorldState) -> Result<(), RejectedValue> {
-        *self.state.borrow_mut() = state.clone();
+        self.state = state.clone();
         Ok(())
     }
 }
 
 impl SimulationRunner for MemoryBackend {
-    fn begin(&mut self, _seed: u64) {
+    fn begin(&mut self, _seed: u64) -> Result<(), RejectedValue> {
         self.airborne = 0;
         self.touching = None;
+        Ok(())
     }
 
     fn step(&mut self, held: &BTreeSet<&str>) -> Vec<Event> {
@@ -189,7 +193,7 @@ impl SimulationRunner for MemoryBackend {
                 .into_iter()
                 .collect();
         }
-        if let Some(components) = self.state.borrow_mut().entities.get_mut(&player) {
+        if let Some(components) = self.state.entities.get_mut(&player) {
             let moved = ComponentValue::Vec3(Vec3 { x: target, y, z });
             components.insert("Transform".into(), BTreeMap::from([("pos".into(), moved)]));
         }

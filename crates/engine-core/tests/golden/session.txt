@@ -46,6 +46,11 @@ id	Transform.pos
 > {"cmd":"query","select":["Transform.pos"],"near":{"at":[100,0,0],"radius":1}}
 id	Transform.pos
 
+> {"cmd":"raycast","from":[1,0,0],"dir":[2,0,0]}
+hit	2	4.5	5.5,0,0
+
+> {"cmd":"raycast","from":[1,0,0],"dir":[2,0,0],"max":4}
+
 > {"cmd":"snapshot"}
 snapshot	1
 
@@ -144,6 +149,12 @@ snapshot	3
 > {"cmd":"query","in_aabb":{"min":[1,0,0],"max":[0,1,1]}}
 !	invalid_query	in_aabb needs finite corners with min no greater than max on every axis
 
+> {"cmd":"raycast","from":[0,0,0],"dir":[0,0,0]}
+!	invalid_query	raycast needs finite vectors, a dir other than zero and a max of 0 or more
+
+> {"cmd":"raycast","from":[0,0,0],"dir":[1,0,0],"max":-1}
+!	invalid_query	raycast needs finite vectors, a dir other than zero and a max of 0 or more
+
 > {"cmd":"simulate","frames":10,"inputs":[["Jump",10,11]],"watch":[]}
 !	invalid_input	input Jump [10,11) is empty or outside the 10 frame run
 
@@ -151,7 +162,7 @@ snapshot	3
 !	invalid_input	input Jump [5,5) is empty or outside the 10 frame run
 
 > {"cmd":"qery"}
-!	bad_command	unknown variant `qery`, expected one of `schema`, `query`, `spawn`, `set`, `despawn`, `diff`, `snapshot`, `commit`, `rollback`, `simulate`
+!	bad_command	unknown variant `qery`, expected one of `schema`, `query`, `raycast`, `spawn`, `set`, `despawn`, `diff`, `snapshot`, `commit`, `rollback`, `simulate`
 
 > {"cmd":"spawn"}
 +	4

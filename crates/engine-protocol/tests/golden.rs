@@ -4,8 +4,8 @@
 use std::collections::BTreeMap;
 
 use engine_protocol::{
-    Aabb, Change, Command, ComponentValue, Components, EntityId, Event, FieldPath, InputSpan, Near,
-    Query, Response, Row, Simulation, SnapshotId, TraceEvent, Vec3,
+    Aabb, Change, Command, ComponentValue, Components, EntityId, Event, FieldPath, Hit, InputSpan,
+    Near, Query, Ray, Response, Row, Simulation, SnapshotId, TraceEvent, Vec3,
 };
 
 fn path(component: &str, field: &str) -> FieldPath {
@@ -50,6 +50,11 @@ fn commands_parse() {
                 min: Vec3::from([-1.0, 0.0, -1.0]),
                 max: Vec3::from([1.0, 2.0, 1.0]),
             }),
+        }),
+        Command::Raycast(Ray {
+            from: Vec3::from([0.0, 5.0, 0.0]),
+            dir: Vec3::from([0.0, -1.0, 0.0]),
+            max: Some(10.0),
         }),
         Command::Spawn {
             add: vec!["Player".into()],
@@ -215,7 +220,18 @@ fn trace_prints_one_event_per_line() {
 }
 
 #[test]
-fn snapshot_error_and_empty_responses() {
+fn single_line_and_empty_responses() {
+    let hit = Hit {
+        id: EntityId(3),
+        distance: 4.5,
+        point: Vec3::from([0.0, 0.5, 0.0]),
+    };
+    assert_eq!(
+        Response::Raycast(Some(hit)).to_string(),
+        "hit\t3\t4.5\t0,0.5,0\n\n"
+    );
+    assert_eq!(Response::Raycast(None).to_string(), "\n");
+
     let error = Response::Error {
         code: "unknown_entity",
         message: "entity 9 does not exist".into(),

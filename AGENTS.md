@@ -35,9 +35,13 @@ cargo test --workspace
 
 - Keep `default-features = false` on `bevy` and `avian3d`. The avian3d defaults enable the renderer
   and parallel solving.
-- Simulations repeat bit for bit on one platform, but the same avian3d run differs between Windows
-  and Linux even with `enhanced-determinism`. Compare two runs in one test; never commit golden
-  positions.
+- Simulations repeat bit for bit within one build. The same avian3d run differs between Windows and
+  Linux, and between debug and release, even with `enhanced-determinism`. Compare two runs in one
+  test; never commit golden positions.
+- Euler angles do not survive a trip through a quaternion. Anything that writes `Transform.rotation`
+  in `engine-bevy` must keep the `Euler` cache right, or rollbacks stop being exact.
+- avian3d search trees and contacts only catch up during a step. Code that runs before the first one,
+  such as `raycast`, must work from `Transform` and `Collider` directly.
 - Golden files are the protocol's specification. When output changes, read the new output before you
   update a golden file, and say in the change why the contract moved.
 - `diff` skips values that print the same, so an empty diff does not prove two worlds are equal.

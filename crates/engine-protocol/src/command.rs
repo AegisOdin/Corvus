@@ -10,6 +10,7 @@ use crate::value::{ComponentValue, EntityId, FieldPath, SnapshotId, Vec3};
 pub enum Command {
     Schema {},
     Query(Query),
+    Raycast(Ray),
     /// Creates an entity. Components named by `fields` need not be repeated in `add`.
     Spawn {
         #[serde(default)]
@@ -65,11 +66,41 @@ pub struct Near {
     pub radius: f32,
 }
 
+impl Near {
+    pub fn contains(&self, point: Vec3) -> bool {
+        let (x, y, z) = (
+            point.x - self.at.x,
+            point.y - self.at.y,
+            point.z - self.at.z,
+        );
+        x * x + y * y + z * z <= self.radius * self.radius
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Aabb {
     pub min: Vec3,
     pub max: Vec3,
+}
+
+impl Aabb {
+    pub fn contains(&self, point: Vec3) -> bool {
+        (self.min.x..=self.max.x).contains(&point.x)
+            && (self.min.y..=self.max.y).contains(&point.y)
+            && (self.min.z..=self.max.z).contains(&point.z)
+    }
+}
+
+/// Finds the nearest solid collider. Sensors do not block rays.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ray {
+    pub from: Vec3,
+    /// Any length other than zero.
+    pub dir: Vec3,
+    /// Unlimited when absent.
+    pub max: Option<f32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]

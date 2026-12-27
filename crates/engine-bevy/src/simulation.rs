@@ -1,0 +1,130 @@
+use std::collections::BTreeSet;
+
+use avian3d::{
+    collision::collider::contact_query,
+    prelude::{Collider, CollisionStart, LinearVelocity, PhysicsPlugins, RigidBody, Sensor},
+};
+use bevy::{
+    prelude::{
+        App, Entity, Fixed, FixedUpdate, Messages, MinimalPlugins, Query, Res, Resource, Time,
+        Transform, TransformPlugin, Vec3, Without, World,
+    },
+    time::TimeUpdateStrategy,
+};
+use engine_protocol::{EntityId, Event};
+
+use crate::components::{Controller, Id};
+
+const STEPS_PER_SECOND: f64 = 60.0;
+
+/// How far below a controller the ground may be for it to jump. Less than one step of a jump, so
+/// that holding `Jump` does not accelerate it twice.
+const GROUND_REACH: f32 = 0.05;
+
+/// Steepest ground to jump from, as the vertical part of its normal: about 45 degrees.
+const GROUND_SLOPE: f32 = 0.7;
+
+#[derive(Resource, Default)]
+struct Held(BTreeSet<String>);
+
+pub(crate) fn app() -> App {
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, TransformPlugin, PhysicsPlugins::default()))
+        .insert_resource(Time::<Fixed>::from_hz(STEPS_PER_SECOND))
+        .insert_resource(TimeUpdateStrategy::FixedTimesteps(1))
+        .init_resource::<Held>()
+        .add_systems(FixedUpdate, drive_controllers);
+    app.finish();
+    app.cleanup();
+    // The first update has no previous time to measure from, so it advances nothing. Spend it here
+    // or every trace would start one frame late.
+    app.update();
+    app
+}
+
+pub(crate) fn step(app: &mut App, held: &BTreeSet<&str>) -> Vec<Event> {
+    app.world_mut().resource_mut::<Held>().0 = held.iter().map(|&it| it.to_owned()).collect();
+    app.update();
+    let started: Vec<_> = app
+        .world_mut()
+        .resource_mut::<Messages<CollisionStart>>()
+        .drain()
+        .collect();
+    let world = app.world();
+    started
+        .iter()
+        .filter_map(|it| contact_event(world, it.collider1, it.collider2))
+        .collect()
+}
+
+fn contact_event(world: &World, a: Entity, b: Entity) -> Option<Event> {
+    // avian3d also reports a sensor that merely sits on the ground. Nothing entered it.
+    let moves = |entity| {
+        world
+            .get::<RigidBody>(entity)
+            .is_some_and(|body| !body.is_static())
+    };
+    if !moves(a) && !moves(b) {
+        return None;
+    }
+    let describe = |entity| -> Option<(EntityId, bool)> {
+        let id = world.get::<Id>(entity)?.0;
+        Some((id, world.get::<Sensor>(entity).is_some()))
+    };
+    let (a, a_is_sensor) = describe(a)?;
+    let (b, b_is_sensor) = describe(b)?;
+    Some(match (a_is_sensor, b_is_sensor) {
+        (false, false) => Event::Collision(a.min(b), a.max(b)),
+        (true, false) => Event::Trigger(a, b),
+        (false, true) => Event::Trigger(b, a),
+        (true, true) => Event::Trigger(a.min(b), a.max(b)),
+    })
+}
+
+fn drive_controllers(
+    held: Res<Held>,
+    mut controllers: Query<(
+        Entity,
+        &Controller,
+        &Transform,
+        &Collider,
+        &mut LinearVelocity,
+    )>,
+    solids: Query<(Entity, &Transform, &Collider), Without<Sensor>>,
+) {
+    let axis = |negative, positive| {
+        f32::from(held.0.contains(positive)) - f32::from(held.0.contains(negative))
+    };
+    let direction = Vec3::new(
+        axis("MoveLeft", "MoveRight"),
+        0.0,
+        axis("MoveForward", "MoveBack"),
+    )
+    .normalize_or_zero();
+    for (entity, controller, transform, collider, mut velocity) in &mut controllers {
+        velocity.x = direction.x * controller.speed;
+        velocity.z = direction.z * controller.speed;
+        if held.0.contains("Jump")
+            && solids.iter().any(|(other, at, solid)| {
+                other != entity && rests_on(collider, transform, solid, at)
+            })
+        {
+            velocity.y = controller.jump;
+        }
+    }
+}
+
+/// Measures the distance directly instead of reading avian's contacts, which do not exist yet on
+/// the first frame of a run.
+fn rests_on(collider: &Collider, at: &Transform, ground: &Collider, ground_at: &Transform) -> bool {
+    let contact = contact_query::contact(
+        collider,
+        at.translation,
+        at.rotation,
+        ground,
+        ground_at.translation,
+        ground_at.rotation,
+        GROUND_REACH,
+    );
+    matches!(contact, Ok(Some(contact)) if contact.global_normal2(ground_at.rotation).y > GROUND_SLOPE)
+}

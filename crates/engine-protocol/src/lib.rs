@@ -10,8 +10,8 @@ mod command;
 mod response;
 mod value;
 
-pub use command::{Aabb, Command, InputSpan, Near, ParseError, Query, Simulation};
-pub use response::{Change, Event, Response, Row, TraceEvent};
+pub use command::{Aabb, Command, InputSpan, Near, ParseError, Query, Ray, Simulation};
+pub use response::{Change, Event, Hit, Response, Row, TraceEvent};
 pub use value::{
     ComponentValue, Components, EntityId, FieldPath, InvalidFieldPath, SnapshotId, Vec3,
 };

@@ -1,0 +1,4 @@
+{"cmd":"spawn","fields":{"Collider.size":[40,1,4],"Transform.pos":[10,-0.5,0]}}
+{"cmd":"spawn","add":["Controller"],"fields":{"Collider.shape":"capsule","Collider.size":[0.6,1.8,0.6],"Transform.pos":[0,0.9,0]}}
+{"cmd":"spawn","fields":{"Collider.size":[1,1,1],"Transform.pos":[6,0.5,0]}}
+{"cmd":"spawn","fields":{"Collider.sensor":true,"Collider.size":[1,2,4],"Transform.pos":[12,1,0]}}
