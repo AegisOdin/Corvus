@@ -38,6 +38,9 @@ pub trait WorldBackend {
 
     fn read(&self, id: EntityId) -> Option<Components>;
 
+    /// False if the entity does not exist.
+    fn has(&self, id: EntityId, component: &str) -> bool;
+
     /// One value of what [`read`](Self::read) returns. Scripts do this many times per frame.
     fn read_field(&self, id: EntityId, path: &FieldPath) -> Option<ComponentValue>;
 
@@ -47,6 +50,15 @@ pub trait WorldBackend {
     /// Replaces the entity's components with `components` and whatever those require. Scripts call
     /// this during a run, so it must not disturb what did not change, such as ongoing contacts.
     fn write(&mut self, id: EntityId, components: &Components) -> Result<(), RejectedValue>;
+
+    /// Must equal a [`write`](Self::write) of the current components with this one value changed, in
+    /// errors too. The entity has the component. Scripts do this many times per frame.
+    fn write_field(
+        &mut self,
+        id: EntityId,
+        path: &FieldPath,
+        value: &ComponentValue,
+    ) -> Result<(), RejectedValue>;
 
     fn despawn(&mut self, id: EntityId);
 

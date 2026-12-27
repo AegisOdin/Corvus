@@ -186,17 +186,8 @@ pub(crate) fn check_bounds(
                 Some(before) => before.get(component).and_then(|it| it.get(field)) == Some(value),
                 None => SIMULATED.contains(&(component, field)),
             };
-            if is_old {
-                continue;
-            }
-            let magnitude = match value {
-                ComponentValue::Float(value) => value.abs(),
-                ComponentValue::Vec3(value) => vector(*value).abs().max_element(),
-                _ => 0.0,
-            };
-            if magnitude > LARGEST {
-                let reason = format!("must be between -{LARGEST} and {LARGEST}");
-                return Err(Fields { component, values }.reject(field, reason));
+            if !is_old {
+                check_magnitude(component, field, value)?;
             }
         }
     }
@@ -222,6 +213,28 @@ pub(crate) fn check_bounds(
     Ok(())
 }
 
+fn check_magnitude(
+    component: &str,
+    field: &str,
+    value: &ComponentValue,
+) -> Result<(), RejectedValue> {
+    let magnitude = match value {
+        ComponentValue::Float(value) => value.abs(),
+        ComponentValue::Vec3(value) => vector(*value).abs().max_element(),
+        _ => 0.0,
+    };
+    if magnitude > LARGEST {
+        return Err(RejectedValue {
+            path: FieldPath {
+                component: component.to_owned(),
+                field: field.to_owned(),
+            },
+            reason: format!("must be between -{LARGEST} and {LARGEST}"),
+        });
+    }
+    Ok(())
+}
+
 /// Writes the changes into a live entity, or returns false if only a rebuilt one can hold them. A
 /// rebuilt entity reports the contacts it already had as new ones, so it is the last resort.
 pub(crate) fn update(
@@ -238,39 +251,41 @@ pub(crate) fn update(
             _ => return false,
         };
         for (field, value) in new.iter().filter(|(field, it)| old.get(*field) != Some(it)) {
-            changes.push(match (component.as_str(), field.as_str(), value) {
-                ("Controller", "jump", ComponentValue::Float(it)) => Live::Jump(*it),
-                ("Controller", "speed", ComponentValue::Float(it)) => Live::Speed(*it),
-                ("RigidBody", "spin", ComponentValue::Vec3(it)) => Live::Spin(vector(*it)),
-                ("RigidBody", "vel", ComponentValue::Vec3(it)) => Live::Vel(vector(*it)),
-                ("Transform", "pos", ComponentValue::Vec3(it)) => Live::Pos(vector(*it)),
-                ("Transform", "rot", ComponentValue::Vec3(it)) => Live::Rot(vector(*it)),
-                _ => return false,
-            });
+            let Some(change) = Live::new(component, field, value) else {
+                return false;
+            };
+            changes.push(change);
         }
     }
     for change in changes {
-        match change {
-            Live::Jump(jump) => modify(entity, |it: &mut Controller| it.jump = jump),
-            Live::Speed(speed) => modify(entity, |it: &mut Controller| it.speed = speed),
-            Live::Spin(spin) => modify(entity, |it: &mut AngularVelocity| it.0 = spin),
-            Live::Vel(vel) => modify(entity, |it: &mut LinearVelocity| it.0 = vel),
-            Live::Pos(pos) => {
-                modify(entity, |it: &mut Transform| it.translation = pos);
-                modify(entity, |it: &mut Position| it.0 = pos);
-                wake_neighbours(entity);
-            }
-            Live::Rot(degrees) => {
-                let rotation = quaternion(degrees);
-                modify(entity, |it: &mut Transform| it.rotation = rotation);
-                modify(entity, |it: &mut Rotation| it.0 = rotation);
-                entity.insert(Euler { degrees, rotation });
-                wake_neighbours(entity);
-            }
-        }
+        change.apply(entity);
     }
     entity.insert(gameplay(schema, after));
     true
+}
+
+/// Does the work of [`check_bounds`] and [`update`] for a single value, or returns false if only a
+/// rebuilt entity can hold it. That includes scale and size, so their bounds need no check here.
+pub(crate) fn update_field(
+    entity: &mut EntityWorldMut,
+    FieldPath { component, field }: &FieldPath,
+    value: &ComponentValue,
+) -> Result<bool, RejectedValue> {
+    if let Some(mut own) = entity.get_mut::<Gameplay>()
+        && let Some(old) = own.0.get_mut(component).and_then(|it| it.get_mut(field))
+    {
+        old.clone_from(value);
+        return Ok(true);
+    }
+    if self::field(entity.as_readonly(), component, field).as_ref() == Some(value) {
+        return Ok(true);
+    }
+    check_magnitude(component, field, value)?;
+    let Some(change) = Live::new(component, field, value) else {
+        return Ok(false);
+    };
+    change.apply(entity);
+    Ok(true)
 }
 
 /// avian3d wakes a sleeping body that is moved, but not the ones that were resting on it.
@@ -294,6 +309,41 @@ enum Live {
     Vel(Vec3),
     Pos(Vec3),
     Rot(Vec3),
+}
+
+impl Live {
+    fn new(component: &str, field: &str, value: &ComponentValue) -> Option<Self> {
+        Some(match (component, field, value) {
+            ("Controller", "jump", ComponentValue::Float(it)) => Self::Jump(*it),
+            ("Controller", "speed", ComponentValue::Float(it)) => Self::Speed(*it),
+            ("RigidBody", "spin", ComponentValue::Vec3(it)) => Self::Spin(vector(*it)),
+            ("RigidBody", "vel", ComponentValue::Vec3(it)) => Self::Vel(vector(*it)),
+            ("Transform", "pos", ComponentValue::Vec3(it)) => Self::Pos(vector(*it)),
+            ("Transform", "rot", ComponentValue::Vec3(it)) => Self::Rot(vector(*it)),
+            _ => return None,
+        })
+    }
+
+    fn apply(self, entity: &mut EntityWorldMut) {
+        match self {
+            Self::Jump(jump) => modify(entity, |it: &mut Controller| it.jump = jump),
+            Self::Speed(speed) => modify(entity, |it: &mut Controller| it.speed = speed),
+            Self::Spin(spin) => modify(entity, |it: &mut AngularVelocity| it.0 = spin),
+            Self::Vel(vel) => modify(entity, |it: &mut LinearVelocity| it.0 = vel),
+            Self::Pos(pos) => {
+                modify(entity, |it: &mut Transform| it.translation = pos);
+                modify(entity, |it: &mut Position| it.0 = pos);
+                wake_neighbours(entity);
+            }
+            Self::Rot(degrees) => {
+                let rotation = quaternion(degrees);
+                modify(entity, |it: &mut Transform| it.rotation = rotation);
+                modify(entity, |it: &mut Rotation| it.0 = rotation);
+                entity.insert(Euler { degrees, rotation });
+                wake_neighbours(entity);
+            }
+        }
+    }
 }
 
 fn modify<T: Component<Mutability = Mutable>>(

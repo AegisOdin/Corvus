@@ -66,7 +66,8 @@ frame loop live in `engine-core`, so a new backend inherits them. Scripts reach 
 - **Scripts own no state.** Every run starts them in a fresh Luau VM. What must survive lives in
   components, so snapshots and rollbacks cover it.
 - **Edits during a run are surgical.** `write` changes a live body in place when it can. Only a change of
-  shape, size or kind rebuilds it, and then its contacts are reported again.
+  shape, size or kind rebuilds it, and then its contacts are reported again. `write_field` is a faster
+  way to change one value, with the same result.
 - **Snapshots nest.** `rollback` keeps its snapshot and discards later ones. `commit` discards its
   snapshot and later ones. Snapshot ids are never reused. A snapshot holds the world and the defined
   components, but not the choice of scripts, because loading those can fail and a rollback must not.

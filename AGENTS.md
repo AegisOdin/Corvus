@@ -56,10 +56,12 @@ A claim about speed needs `cargo bench --bench speed` before and after. See `CON
   `TimeToSleep` or a higher `SleepThreshold` freezes more bodies that should still tip, slide or
   ride a slow platform, and saves only a few percent.
 - avian3d wakes a sleeping body when that body is edited, not when the ground below it is. Edits of a
-  live body go through `components::update`, which wakes the neighbors.
+  live body go through `components::Live`, which wakes the neighbors.
+- `World::set` has two paths, `write` and the faster `write_field`. A rule added to one belongs in both.
 - Luau must stay repeatable: no clock, no addresses in output, and work counted instead of timed.
 - Nothing may reach stdout except responses. Luau's own `print` writes there, so `api.rs` hides it.
-- Functions made in `Lua::scope` die with it. That is why scripts cannot keep `world.get` in a local.
+- Making a function in `Lua::scope` takes over half a microsecond, and it dies with the scope. So the
+  functions that scripts call last as long as the VM, and reach the frame through `Gate` in `api.rs`.
 - Golden files are the protocol's specification. When output changes, read the new output before you
   update a golden file, and say in the change why the contract moved.
 - `diff` skips values that print the same, so an empty diff does not prove two worlds are equal.

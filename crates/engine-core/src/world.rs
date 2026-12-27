@@ -72,8 +72,7 @@ impl<'a> World<'a> {
     /// False if the entity does not exist.
     pub fn has(&self, id: EntityId, component: &str) -> Result<bool, EngineError> {
         known_component(self.schema, component)?;
-        let components = self.backend.read(id);
-        Ok(components.is_some_and(|it| it.contains_key(component)))
+        Ok(self.backend.has(id, component))
     }
 
     pub fn spawn(&mut self, spawn: &Spawn) -> Result<EntityId, EngineError> {
@@ -89,6 +88,16 @@ impl<'a> World<'a> {
         remove: &[String],
         fields: &BTreeMap<FieldPath, ComponentValue>,
     ) -> Result<(), EngineError> {
+        // Nearly every edit of a script is like this. It need not read the whole entity.
+        if add.is_empty()
+            && remove.is_empty()
+            && fields.len() == 1
+            && let Some((path, value)) = fields.first_key_value()
+            && self.backend.has(id, &path.component)
+        {
+            let value = checked(path, known_field(self.schema, path)?, value)?;
+            return Ok(self.backend.write_field(id, path, &value)?);
+        }
         let mut components = self.read(id)?;
         apply(self.schema, &mut components, add, fields)?;
         for name in remove {

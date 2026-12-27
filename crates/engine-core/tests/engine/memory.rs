@@ -135,6 +135,11 @@ impl WorldBackend for MemoryBackend {
         self.state.entities.get(&id).cloned()
     }
 
+    fn has(&self, id: EntityId, component: &str) -> bool {
+        let components = self.state.entities.get(&id);
+        components.is_some_and(|it| it.contains_key(component))
+    }
+
     fn read_field(&self, id: EntityId, path: &FieldPath) -> Option<ComponentValue> {
         let components = self.state.entities.get(&id)?;
         components.get(&path.component)?.get(&path.field).cloned()
@@ -152,6 +157,19 @@ impl WorldBackend for MemoryBackend {
         accept(components)?;
         self.state.entities.insert(id, components.clone());
         Ok(())
+    }
+
+    fn write_field(
+        &mut self,
+        id: EntityId,
+        path: &FieldPath,
+        value: &ComponentValue,
+    ) -> Result<(), RejectedValue> {
+        let mut components = self.read(id).unwrap_or_default();
+        if let Some(fields) = components.get_mut(&path.component) {
+            fields.insert(path.field.clone(), value.clone());
+        }
+        self.write(id, &components)
     }
 
     fn despawn(&mut self, id: EntityId) {

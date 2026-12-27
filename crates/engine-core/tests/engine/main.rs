@@ -53,6 +53,32 @@ fn rollback_restores_the_exact_world() {
     assert_eq!(engine.state(), initial);
 }
 
+/// The same edit takes a shortcut when it has nothing else to do.
+#[test]
+fn a_set_of_one_field_obeys_the_same_rules_as_a_larger_one() {
+    for (id, field, answer) in [
+        (1, r#""Transform.pos":[1,2,3]"#, "~\t1\tTransform.pos=1,2,3"),
+        (1, r#""Transform.pos":[0,0,0]"#, ""),
+        (1, r#""Health.current":2"#, "~\t1\t+Health"),
+        (2, r#""Health.regen":2"#, "~\t2\tHealth.regen=2"),
+        (2, r#""Health.regen":"x""#, "!\ttype_mismatch"),
+        (2, r#""Health.current":-1"#, "!\tinvalid_value"),
+        (2, r#""Health.max":1"#, "!\tunknown_field"),
+        (2, r#""Ghost.hp":1"#, "!\tunknown_component"),
+        (9, r#""Health.regen":"x""#, "!\tunknown_entity"),
+    ] {
+        let [alone, larger] = ["", r#""add":["Transform"],"#].map(|add| {
+            let mut engine = Engine::new(MemoryBackend::new(), ());
+            engine.respond(LEVEL[0]);
+            engine.respond(r#"{"cmd":"spawn","add":["Health","Transform"]}"#);
+            let set = format!(r#"{{"cmd":"set","id":{id},{add}"fields":{{{field}}}}}"#);
+            (engine.respond(&set).to_string(), engine.state())
+        });
+        assert!(alone.0.starts_with(answer), "{field}: {}", alone.0);
+        assert_eq!(alone, larger, "{field}");
+    }
+}
+
 #[test]
 fn diff_skips_changes_too_small_to_print() {
     let world = |x: f32| WorldState {
