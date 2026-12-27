@@ -2,17 +2,19 @@ use std::collections::BTreeSet;
 
 use avian3d::{
     collision::collider::contact_query,
+    dynamics::joints::JointPlugin,
+    interpolation::PhysicsInterpolationPlugin,
     prelude::{
         AngularVelocity, Collider, CollisionStart, LinearVelocity, PhysicsPlugins, RigidBody,
-        Sensor,
+        Sensor, SpatialQueryPlugin,
     },
 };
 use bevy::{
     app::FixedMain,
     ecs::message::message_update_system,
     prelude::{
-        App, Entity, Fixed, FixedFirst, FixedLast, FixedUpdate, Messages, MinimalPlugins, Query,
-        Res, ResMut, Resource, Time, Transform, Vec3, Without, World,
+        App, Entity, Fixed, FixedFirst, FixedLast, FixedUpdate, Messages, MinimalPlugins,
+        PluginGroup, Query, Res, ResMut, Resource, Time, Transform, Vec3, Without, World,
     },
 };
 use engine_core::Breakdown;
@@ -37,8 +39,14 @@ struct Held(BTreeSet<String>);
 struct Broken(Option<EntityId>);
 
 pub(crate) fn app() -> App {
+    // There are no joints, nothing is drawn between two steps, and `raycast` walks the colliders itself.
+    let physics = PhysicsPlugins::default()
+        .build()
+        .disable::<JointPlugin>()
+        .disable::<PhysicsInterpolationPlugin>()
+        .disable::<SpatialQueryPlugin>();
     let mut app = App::new();
-    app.add_plugins((MinimalPlugins, PhysicsPlugins::default()))
+    app.add_plugins((MinimalPlugins, physics))
         .insert_resource(Time::<Fixed>::from_hz(STEPS_PER_SECOND))
         .init_resource::<Held>()
         .init_resource::<Broken>()
