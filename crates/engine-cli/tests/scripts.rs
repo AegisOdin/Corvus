@@ -431,6 +431,43 @@ fn a_scene_brings_its_scripts_or_changes_nothing() {
 }
 
 #[test]
+fn scripts_never_see_two_entities_with_the_same_id() {
+    let file = File::new(
+        "twins.luau",
+        "function update()\nlocal a = world.spawn()\nprint(a)\nlocal b = world.spawn()\nprint(a == b)\nworld.despawn(b)\nend",
+    );
+    let level = File::new("twins.scene", "");
+    let load = format!(r#"{{"cmd":"load","path":"{}"}}"#, level.path());
+    let frame = r#"{"cmd":"simulate","frames":1,"watch":[]}"#;
+    let play = |next_id: u64| {
+        level.write(&format!(
+            "corvus scene 1\nscript \"{}\"\nnext-id {next_id}",
+            file.path()
+        ));
+        let mut engine = Engine::new(BevyBackend::default(), LuauRuntime::default());
+        assert_eq!(run(&mut engine, &[&load]), "");
+        let trace = run(&mut engine, &[frame]);
+        let state = engine.state();
+        (
+            trace,
+            state.next_id.0,
+            state.entities.into_keys().map(|it| it.0).collect(),
+        )
+    };
+    let refused = |line: u32| {
+        format!(
+            "!\tscript_error\tframe 0: {}:{line}: no ids are left below 9007199254740992: save the \
+             scene, lower next-id and the ids above it, and load it",
+            file.path()
+        )
+    };
+    let last = 9007199254740991;
+    assert_eq!(play(last + 1), (refused(2), last + 1, vec![]));
+    let trace = format!("0\tprint\t{last}\n{}", refused(4));
+    assert_eq!(play(last), (trace, last + 1, vec![last]));
+}
+
+#[test]
 fn a_scripted_run_repeats_bit_for_bit_and_depends_on_the_seed() {
     let file = File::new(
         "random.luau",

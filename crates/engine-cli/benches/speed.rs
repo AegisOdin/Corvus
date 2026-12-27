@@ -1,7 +1,8 @@
 //! Measures how fast levels simulate, through the same commands that an agent sends.
 //!
 //! `cargo bench --bench speed` prints the table. Add `-- crates` to run only the levels whose name
-//! contains `crates`. `cargo test` runs a few frames of every level and measures nothing.
+//! contains `crates`. `cargo test` runs a few frames of every level, makes sure that a failed run is
+//! noticed, and measures nothing.
 
 #![allow(clippy::unwrap_used)]
 
@@ -12,6 +13,7 @@ use std::{
 };
 
 use engine_bevy::BevyBackend;
+use engine_protocol::Response;
 use engine_scripting::LuauRuntime;
 use mimalloc::MiMalloc;
 
@@ -85,8 +87,32 @@ impl Level {
 }
 
 fn run(engine: &mut Engine, command: &str) {
-    let response = engine.respond(command).to_string();
-    assert!(!response.starts_with('!'), "{command}\n{response}");
+    let response = engine.respond(command);
+    assert!(!is_failure(&response), "{command}\n{response}");
+}
+
+/// A run that fails stops early, and would pass for a fast one.
+fn is_failure(response: &Response) -> bool {
+    match response {
+        Response::Error(_) => true,
+        Response::Trace(trace) => trace.failure.is_some(),
+        _ => false,
+    }
+}
+
+fn check_that_failures_are_noticed() {
+    let mut engine = Engine::new(BevyBackend::default(), LuauRuntime::default());
+    run(
+        &mut engine,
+        r#"{"cmd":"scripts","paths":["crates/engine-cli/benches/broken.luau"]}"#,
+    );
+    for command in [
+        r#"{"cmd":"rollback","snapshot":1}"#,
+        r#"{"cmd":"simulate","frames":2,"inputs":[["Fail",0,1]],"watch":[]}"#,
+    ] {
+        let response = engine.respond(command);
+        assert!(is_failure(&response), "{command}\n{response}");
+    }
 }
 
 fn main() {
@@ -98,6 +124,9 @@ fn main() {
     // Only `cargo bench` passes this flag.
     if has("--bench") {
         return print_table(&filter);
+    }
+    if !has(ONE_ROUND) {
+        check_that_failures_are_noticed();
     }
     for mut level in levels() {
         if !level.name.contains(&filter) {

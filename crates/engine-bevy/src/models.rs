@@ -267,7 +267,10 @@ fn append(data: &mut Vec<u8>, bytes: &[u8]) -> JsonView {
 /// Reads no more than the header of an image. Returns its MIME type, whatever the file says it is.
 fn check_image(data: &[u8], view: &JsonView) -> Result<&'static str, String> {
     let start = view.byte_offset.unwrap_or_default().0 as usize;
-    let image = &data[start..start + view.byte_length.0 as usize];
+    let image = data
+        .get(start..)
+        .and_then(|it| it.get(..view.byte_length.0 as usize))
+        .ok_or("is outside of its buffer")?;
     let format = image::guess_format(image).ok();
     let format = format
         .filter(|it| matches!(it, ImageFormat::Png | ImageFormat::Jpeg))
@@ -313,19 +316,25 @@ fn content(path: &Path) -> Result<Vec<u8>, String> {
     }
 }
 
-/// The gltf crate only checks that indices exist. What lies out of range makes bevy panic, or leave
-/// parts of the model out without a word.
+/// The gltf crate only checks that indices exist. What is empty or lies out of range makes bevy panic,
+/// or leave parts of the model out without a word.
 fn check_ranges(document: &Document, size: usize) -> Result<(), String> {
     for view in document.views() {
-        if !fits(view.offset(), 1, view.length(), 1, view.buffer().length()) {
-            return Err(format!(
-                "bufferViews[{}] is outside of its buffer",
-                view.index()
-            ));
+        let (index, length) = (view.index(), view.length());
+        if length == 0 {
+            return Err(format!("is not valid glTF: bufferViews[{index}] is empty"));
+        }
+        if !fits(view.offset(), 1, length, 1, view.buffer().length()) {
+            return Err(format!("bufferViews[{index}] is outside of its buffer"));
         }
     }
     for accessor in document.accessors() {
         let (index, count) = (accessor.index(), accessor.count());
+        if count == 0 || accessor.sparse().is_some_and(|it| it.count() == 0) {
+            return Err(format!(
+                "is not valid glTF: accessors[{index}] has a count of zero"
+            ));
+        }
         if !is_inside(&accessor) {
             return Err(format!("accessors[{index}] does not fit in its bufferView"));
         }
@@ -385,14 +394,12 @@ fn is_inside(accessor: &Accessor) -> bool {
 }
 
 /// Whether `count` items of `size` bytes, one every `stride` bytes, stay apart and end within
-/// `length`.
+/// `length`. No items never fit, because their offset could be anywhere.
 fn fits(offset: usize, stride: usize, count: usize, size: usize, length: usize) -> bool {
-    let Some(gaps) = count.checked_sub(1) else {
-        return true;
-    };
-    let end = gaps
-        .checked_mul(stride)
-        .and_then(|it| it.checked_add(offset)?.checked_add(size));
+    let end = count.checked_sub(1).and_then(|gaps| {
+        let last = gaps.checked_mul(stride)?.checked_add(offset)?;
+        last.checked_add(size)
+    });
     stride >= size && end.is_some_and(|end| end <= length)
 }
 
