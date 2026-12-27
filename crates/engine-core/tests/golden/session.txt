@@ -51,6 +51,8 @@ hit	2	4.5	5.5,0,0
 
 > {"cmd":"raycast","from":[1,0,0],"dir":[2,0,0],"max":4}
 
+> {"cmd":"raycast","from":[1,0,0],"dir":[2,0,0],"ignore":2}
+
 > {"cmd":"snapshot"}
 snapshot	1
 

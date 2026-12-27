@@ -116,6 +116,9 @@ pub struct Ray {
     pub dir: Vec3,
     /// Unlimited when absent.
     pub max: Option<f32>,
+    /// The ray passes through this entity, usually the one that casts it. An id that no longer
+    /// exists is not an error, because nothing can hit it.
+    pub ignore: Option<EntityId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]

@@ -55,6 +55,13 @@ fn commands_parse() {
             from: Vec3::from([0.0, 5.0, 0.0]),
             dir: Vec3::from([0.0, -1.0, 0.0]),
             max: Some(10.0),
+            ignore: None,
+        }),
+        Command::Raycast(Ray {
+            from: Vec3::from([0.0, 5.0, 0.0]),
+            dir: Vec3::from([0.0, -1.0, 0.0]),
+            max: None,
+            ignore: Some(EntityId(1)),
         }),
         Command::Define {
             component: "Goal".into(),

@@ -136,6 +136,8 @@ fn scripts_read_write_spawn_and_react() {
                 print(id, world.get(id, "Enemy.name"), world.get(id, "Enemy.hp"), world.get(id, "Transform.pos").y)
                 print(world.raycast(vector.create(0, 9, 0), vector.create(0, -1, 0)))
                 print(world.raycast(vector.create(0, 9, 0), vector.create(0, 1, 0)))
+                print(world.raycast(vector.create(0, 5, 0), vector.create(0, -1, 0), nil, id))
+                print(world.raycast(vector.create(0, 5, 0), vector.create(0, -1, 0), 1, id))
                 print(#world.query(), #world.query("Enemy"), #world.query("Enemy", "RigidBody"))
             elseif held("Fire") then
                 world.despawn(3)
@@ -157,6 +159,8 @@ fn scripts_read_write_spawn_and_react() {
         [
             "0\tprint\t3 bat 0 5",
             "0\tprint\t3 3.5 0,5.5,0",
+            "0\tprint\tnil nil nil",
+            "0\tprint\t2 4 0,1,0",
             "0\tprint\tnil nil nil",
             "0\tprint\t3 2 1",
             "0\tCollision(1,2)",
@@ -226,6 +230,10 @@ fn mistakes_are_explained_where_they_happen() {
         (
             "world.get(2, 'hp')",
             "`hp` is not a field path like `Transform.pos`",
+        ),
+        (
+            "world.raycast(vector.zero, vector.one, 1, vector.zero)",
+            "expected an entity id, got 0,0,0",
         ),
         ("world.set(9, 'Enemy.hp', 1)", "entity 9 does not exist"),
         (
