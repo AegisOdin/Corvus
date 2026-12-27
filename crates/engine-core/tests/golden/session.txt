@@ -164,7 +164,7 @@ snapshot	3
 !	invalid_input	input Jump [5,5) is empty or outside the 10 frame run
 
 > {"cmd":"qery"}
-!	bad_command	unknown variant `qery`, expected one of `schema`, `query`, `raycast`, `define`, `spawn`, `set`, `despawn`, `diff`, `snapshot`, `commit`, `rollback`, `scripts`, `simulate`
+!	bad_command	unknown variant `qery`, expected one of `schema`, `query`, `raycast`, `define`, `spawn`, `set`, `despawn`, `diff`, `snapshot`, `commit`, `rollback`, `scripts`, `save`, `load`, `simulate`
 
 > {"cmd":"spawn"}
 +	4
@@ -221,4 +221,23 @@ id	Enemy.hp	Enemy.name	Enemy.speed
 
 > {"cmd":"scripts","paths":["rules.luau"]}
 !	script_error	this engine cannot run scripts
+
+> {"cmd":"save","path":"tests/golden/session.txt"}
+!	scene_error	tests/golden/session.txt: exists and is not a scene, so it was kept
+
+> {"cmd":"load","path":"tests/golden/session.txt"}
+!	scene_error	tests/golden/session.txt:1: not a scene, the first line has to be `corvus scene 1`
+
+> {"cmd":"load","path":"tests/golden/missing.scene"}
+!	scene_error	tests/golden/missing.scene: file not found
+
+> {"cmd":"load","path":"tests/golden/level.scene"}
+!	scene_error	tests/golden/level.scene:3: this engine cannot run scripts
+
+> {"cmd":"query"}
+id
+1
+2
+3
+4
 

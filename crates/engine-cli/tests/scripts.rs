@@ -349,6 +349,38 @@ fn scripts_are_isolated_and_forget_everything_between_runs() {
 }
 
 #[test]
+fn a_scene_brings_its_scripts_or_changes_nothing() {
+    let file = File::new("scene.luau", "function update() print('new') end");
+    let old = File::new("scene_old.luau", "function update() print('old') end");
+    let level = File::new("scripted.scene", "");
+    let level = level.path();
+    let command = |name: &str| format!(r#"{{"cmd":"{name}","path":"{level}"}}"#);
+    let frame = r#"{"cmd":"simulate","frames":1,"watch":[]}"#;
+    fs::remove_file(&level).unwrap();
+    assert_eq!(run(&mut scene(&file), &[&command("save")]), "");
+
+    let mut engine = Engine::new(BevyBackend::default(), LuauRuntime::default());
+    load(&mut engine, &[&old]);
+    let before = engine.state();
+    file.write("function update(");
+    // The previous script does not have to work for the engine to keep it.
+    old.write("function update(");
+    let error = run(&mut engine, &[&command("load")]);
+    let expected = format!("!\tscene_error\t{level}:3: {}:1: ", file.path());
+    assert!(error.starts_with(&expected), "{error}");
+    assert_eq!(engine.state(), before);
+    old.write("function update() print('old') end");
+    assert_eq!(run(&mut engine, &[frame]), "0\tprint\told");
+
+    file.write("function update() print('new') end");
+    assert_eq!(
+        run(&mut engine, &[&command("load")]),
+        "+\t1\tCollider,Transform\n+\t2\tCollider,Enemy,RigidBody,Transform"
+    );
+    assert_eq!(run(&mut engine, &[frame]), "0\tprint\tnew");
+}
+
+#[test]
 fn a_scripted_run_repeats_bit_for_bit_and_depends_on_the_seed() {
     let file = File::new(
         "random.luau",

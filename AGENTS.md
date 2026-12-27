@@ -43,6 +43,8 @@ cargo test --workspace
   such as `raycast`, must work from `Transform` and `Collider` directly.
 - Extreme bodies can overflow avian3d even when each value is within bounds. `simulation::step` turns
   that into a `physics_error`. Dependencies run without debug assertions, which would panic first.
+- `restore` gets worlds from scene files, which nobody checked against the backend. It must reject sizes
+  out of bounds, because they make avian3d panic, yet accept a body that fell out of bounds in a run.
 - avian3d wakes a sleeping body when that body is edited, not when the ground below it is. Edits of a
   live body go through `components::update`, which wakes the neighbors.
 - Luau must stay repeatable: no clock, no addresses in output, and work counted instead of timed.

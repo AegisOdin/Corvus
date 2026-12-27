@@ -46,6 +46,14 @@ pub enum Command {
     Scripts {
         paths: Vec<String>,
     },
+    /// Writes the entities, the defined components and the choice of scripts to a file.
+    Save {
+        path: String,
+    },
+    /// Replaces all that with the content of a file.
+    Load {
+        path: String,
+    },
     Simulate(Simulation),
 }
 

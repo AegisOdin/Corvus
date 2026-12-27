@@ -7,15 +7,18 @@ use engine_protocol::{
 
 use crate::{
     error::EngineError,
-    ports::{Frame, ScriptRuntime, SimulationRunner, WorldBackend},
+    ports::{Frame, RejectedEntity, RejectedValue, ScriptRuntime, SimulationRunner, WorldBackend},
+    scene::Scene,
     state::{WorldState, diff, entity_diff},
-    world::{World, is_finite},
+    world::{World, check_definition, is_finite},
 };
 
 /// Executes protocol commands against a backend and owns the rules that no backend may bend.
 pub struct Engine<B, S> {
     backend: B,
     scripts: S,
+    /// The files that `scripts` runs.
+    script_paths: Vec<String>,
     /// The backend's components and the ones defined at run time.
     schema: Components,
     snapshots: BTreeMap<SnapshotId, Snapshot>,
@@ -33,6 +36,7 @@ impl<B: WorldBackend + SimulationRunner, S: ScriptRuntime> Engine<B, S> {
             schema: backend.schema().clone(),
             backend,
             scripts,
+            script_paths: Vec::new(),
             snapshots: BTreeMap::new(),
             next_snapshot: SnapshotId(1),
         }
@@ -121,8 +125,14 @@ impl<B: WorldBackend + SimulationRunner, S: ScriptRuntime> Engine<B, S> {
             }
             Command::Scripts { paths } => {
                 self.scripts.load(&paths)?;
+                self.script_paths = paths;
                 Ok(Response::Diff(Vec::new()))
             }
+            Command::Save { path } => {
+                self.scene()?.write(&path)?;
+                Ok(Response::Diff(Vec::new()))
+            }
+            Command::Load { path } => self.load(&path),
             Command::Simulate(simulation) => self.simulate(&simulation),
         }
     }
@@ -133,20 +143,7 @@ impl<B: WorldBackend + SimulationRunner, S: ScriptRuntime> Engine<B, S> {
         component: &str,
         fields: &BTreeMap<String, ComponentValue>,
     ) -> Result<Response, EngineError> {
-        for name in fields.keys().map(String::as_str).chain([component]) {
-            if !is_name(name) {
-                return Err(EngineError::InvalidName(name.to_owned()));
-            }
-        }
-        if self.backend.schema().contains_key(component) {
-            return Err(EngineError::BuiltIn(component.to_owned()));
-        }
-        if let Some((field, _)) = fields.iter().find(|(_, value)| !is_finite(value)) {
-            return Err(EngineError::NotFinite(FieldPath {
-                component: component.to_owned(),
-                field: field.clone(),
-            }));
-        }
+        check_definition(self.backend.schema(), component, fields)?;
         self.schema.insert(component.to_owned(), fields.clone());
 
         let before = self.backend.capture();
@@ -164,6 +161,53 @@ impl<B: WorldBackend + SimulationRunner, S: ScriptRuntime> Engine<B, S> {
             components.insert(component.to_owned(), values);
             self.backend.write(id, &components)?;
         }
+        Ok(Response::Diff(diff(&before, &self.backend.capture())))
+    }
+
+    fn scene(&self) -> Result<Scene, EngineError> {
+        let built_in = self.backend.schema();
+        let mut defined = self.schema.clone();
+        defined.retain(|name, _| !built_in.contains_key(name));
+        let world = self.backend.capture();
+        // Only a run that broke down leaves such a world. No scene can hold it, and writing one
+        // would replace the last good version of the level.
+        for (&id, components) in &world.entities {
+            for (component, fields) in components {
+                if let Some((field, _)) = fields.iter().find(|(_, value)| !is_finite(value)) {
+                    let path = FieldPath {
+                        component: component.clone(),
+                        field: field.clone(),
+                    };
+                    let reason = "must be finite to be saved".to_owned();
+                    let value = RejectedValue { path, reason };
+                    return Err(RejectedEntity { id, value }.into());
+                }
+            }
+        }
+        Ok(Scene {
+            scripts: self.script_paths.clone(),
+            defined,
+            world,
+        })
+    }
+
+    /// Changes the world, the schema and the scripts together or not at all.
+    fn load(&mut self, path: &str) -> Result<Response, EngineError> {
+        let (scene, lines) = Scene::read(path, self.backend.schema())?;
+        let before = self.backend.capture();
+        if let Err(error) = self.backend.restore(&scene.world) {
+            let line = lines.of_value(&error);
+            return Err(EngineError::Rejected(error.value).at(path, line));
+        }
+        // Scripts go last, because the previous ones might not load again.
+        if let Err(error) = self.scripts.load(&scene.scripts) {
+            self.backend.restore(&before)?;
+            let line = lines.of_script(&error);
+            return Err(EngineError::Script(error).at(path, line));
+        }
+        self.script_paths = scene.scripts;
+        self.schema = self.backend.schema().clone();
+        self.schema.extend(scene.defined);
         Ok(Response::Diff(diff(&before, &self.backend.capture())))
     }
 
@@ -245,11 +289,4 @@ impl<B: WorldBackend + SimulationRunner, S: ScriptRuntime> Engine<B, S> {
             .get(&id)
             .ok_or(EngineError::UnknownSnapshot(id))
     }
-}
-
-fn is_name(name: &str) -> bool {
-    name.starts_with(|it: char| it.is_ascii_alphabetic())
-        && name
-            .chars()
-            .all(|it| it.is_ascii_alphanumeric() || it == '_')
 }

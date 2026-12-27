@@ -29,6 +29,14 @@ const SHAPES: [(&str, ShapeKind); 3] = [
 const LARGEST: f32 = 100_000.0;
 const SMALLEST_EXTENT: f32 = 0.001;
 
+/// What the simulation changes by itself. A body that keeps falling leaves the bounds legitimately.
+const SIMULATED: [(&str, &str); 4] = [
+    ("RigidBody", "spin"),
+    ("RigidBody", "vel"),
+    ("Transform", "pos"),
+    ("Transform", "rot"),
+];
+
 /// Lets collision events, which carry Bevy entities, be reported with protocol ids.
 #[derive(Component)]
 pub(crate) struct Id(pub EntityId);
@@ -165,16 +173,20 @@ fn degrees(entity: EntityRef) -> Option<Vec3> {
 }
 
 /// Checks the values of `after` that somebody wrote, which are those that differ from `before`. The
-/// rest may come from the simulation, where a body that keeps falling leaves the bounds legitimately.
+/// rest may come from the simulation. When nobody knows what came before, everything that the
+/// simulation can change passes.
 pub(crate) fn check_bounds(
     schema: &Components,
-    before: &Components,
+    before: Option<&Components>,
     after: &Components,
 ) -> Result<(), RejectedValue> {
     for (component, values) in after.iter().filter(|(name, _)| schema.contains_key(*name)) {
-        let old = before.get(component);
         for (field, value) in values {
-            if old.and_then(|it| it.get(field)) == Some(value) {
+            let is_old = match before {
+                Some(before) => before.get(component).and_then(|it| it.get(field)) == Some(value),
+                None => SIMULATED.contains(&(component, field)),
+            };
+            if is_old {
                 continue;
             }
             let magnitude = match value {

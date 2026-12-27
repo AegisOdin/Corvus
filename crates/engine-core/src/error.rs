@@ -1,6 +1,6 @@
 use engine_protocol::{EntityId, FieldPath, InputSpan, ParseError, SnapshotId};
 
-use crate::ports::{Breakdown, RejectedValue, ScriptError};
+use crate::ports::{Breakdown, RejectedEntity, RejectedValue, ScriptError};
 
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
@@ -24,6 +24,8 @@ pub enum EngineError {
     NotFinite(FieldPath),
     #[error(transparent)]
     Rejected(#[from] RejectedValue),
+    #[error(transparent)]
+    RejectedEntity(#[from] RejectedEntity),
     #[error("`{0}` is not a name: use letters, digits and _, starting with a letter")]
     InvalidName(String),
     #[error("{0} is built in and cannot be redefined")]
@@ -32,6 +34,16 @@ pub enum EngineError {
     Physics(#[from] Breakdown),
     #[error(transparent)]
     Script(#[from] ScriptError),
+    #[error("{0}")]
+    SceneSyntax(String),
+    #[error("{path}:{line}: {problem}")]
+    SceneLine {
+        path: String,
+        line: usize,
+        problem: Box<EngineError>,
+    },
+    #[error("{path}: {reason}")]
+    SceneFile { path: String, reason: String },
     #[error("near needs a finite position and a finite radius of 0 or more")]
     InvalidNear,
     #[error("in_aabb needs finite corners with min no greater than max on every axis")]
@@ -43,6 +55,15 @@ pub enum EngineError {
 }
 
 impl EngineError {
+    /// Blames a line of a scene file.
+    pub(crate) fn at(self, path: &str, line: usize) -> Self {
+        Self::SceneLine {
+            path: path.to_owned(),
+            line,
+            problem: Box::new(self),
+        }
+    }
+
     /// Stable identifier that agents can branch on. The message may change; the code may not.
     pub fn code(&self) -> &'static str {
         match self {
@@ -52,10 +73,11 @@ impl EngineError {
             Self::UnknownEntity(_) => "unknown_entity",
             Self::UnknownSnapshot(_) => "unknown_snapshot",
             Self::TypeMismatch { .. } => "type_mismatch",
-            Self::NotFinite(_) | Self::Rejected(_) => "invalid_value",
+            Self::NotFinite(_) | Self::Rejected(_) | Self::RejectedEntity(_) => "invalid_value",
             Self::InvalidName(_) | Self::BuiltIn(_) => "invalid_name",
             Self::Physics(_) => "physics_error",
             Self::Script(_) => "script_error",
+            Self::SceneSyntax(_) | Self::SceneLine { .. } | Self::SceneFile { .. } => "scene_error",
             Self::InvalidNear | Self::InvalidAabb | Self::InvalidRay => "invalid_query",
             Self::InvalidInput { .. } => "invalid_input",
         }

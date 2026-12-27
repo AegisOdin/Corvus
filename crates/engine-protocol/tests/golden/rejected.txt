@@ -1,7 +1,7 @@
 EOF while parsing an object at column 15
 expected ident at column 2
 missing field `cmd`
-unknown variant `teleport`, expected one of `schema`, `query`, `raycast`, `define`, `spawn`, `set`, `despawn`, `diff`, `snapshot`, `commit`, `rollback`, `scripts`, `simulate`
+unknown variant `teleport`, expected one of `schema`, `query`, `raycast`, `define`, `spawn`, `set`, `despawn`, `diff`, `snapshot`, `commit`, `rollback`, `scripts`, `save`, `load`, `simulate`
 unknown field `verbose`, there are no fields
 unknown field `selct`, expected one of `select`, `with`, `without`, `near`, `in_aabb`
 `Transform` is not a field path like `Transform.pos`

@@ -6,6 +6,8 @@
 {"cmd":"define","component":"Goal"}
 {"cmd":"define","component":"Health","fields":{"current":3,"regen":0.5}}
 {"cmd":"scripts","paths":["scripts/rules.luau"]}
+{"cmd":"save","path":"levels/1.scene"}
+{"cmd":"load","path":"levels/1.scene"}
 {"cmd":"spawn","add":["Player"],"fields":{"Transform.pos":[0,1,0],"Health.current":3,"Health.regen":0.5,"Health.immune":false,"Label.text":"Hero"}}
 {"cmd":"set","id":7,"add":["Goal"],"remove":["Crate"],"fields":{"Transform.pos":[4,0.5,0]}}
 {"cmd":"despawn","id":7}

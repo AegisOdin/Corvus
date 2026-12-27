@@ -3,6 +3,7 @@
 #![allow(clippy::unwrap_used)]
 
 use std::{
+    fs,
     io::Write,
     process::{Command, Stdio},
 };
@@ -80,6 +81,36 @@ fn the_platformer_can_be_won_and_lost() {
 
     let lost = play(r#"["MoveLeft",0,240]"#);
     assert!(lost[0].ends_with("\tFell(2)\n"), "{lost:?}");
+}
+
+#[test]
+fn a_saved_level_plays_the_same_after_a_restart() {
+    let path = format!("{}/platformer.scene", env!("CARGO_TARGET_TMPDIR")).replace('\\', "/");
+    let save = format!(r#"{{"cmd":"save","path":"{path}"}}"#);
+    let load = format!(r#"{{"cmd":"load","path":"{path}"}}"#);
+    let level: Vec<_> = include_str!("../../../examples/platformer.jsonl")
+        .lines()
+        .collect();
+    // The README shows the scene of the example level.
+    talk(&[&level[..], &[&save]].concat());
+    let scene = fs::read_to_string(&path).unwrap();
+    let readme = include_str!("../../../README.md");
+    assert!(readme.contains(&scene), "the scene now is:\n{scene}");
+
+    // Half of a jump, so that the scene has to keep a body in motion.
+    let half =
+        r#"{"cmd":"simulate","frames":60,"inputs":[["MoveRight",0,60],["Jump",45,46]],"watch":[]}"#;
+    let rest = r#"{"cmd":"simulate","frames":120,"inputs":[["MoveRight",0,120]],"watch":["Collision","Reached"]}"#;
+    let before = talk(&[&level[..], &[half, &save, rest, &save]].concat());
+    let trace = &before[level.len() + 2];
+    assert!(trace.contains("Reached(Goal)"), "{trace}");
+    let end = fs::read_to_string(&path).unwrap();
+
+    talk(&[&level[..], &[half, &save]].concat());
+    let after = talk(&[&load, rest, &save]);
+    assert_eq!(after[0].lines().count(), 4, "{after:?}");
+    assert_eq!(&after[1], trace);
+    assert_eq!(fs::read_to_string(&path).unwrap(), end);
 }
 
 #[test]

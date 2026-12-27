@@ -7,7 +7,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use avian3d::prelude::{Collider, Sensor};
 use bevy::prelude::{App, Entity, EntityRef, Transform};
-use engine_core::{Breakdown, RejectedValue, SimulationRunner, WorldBackend, WorldState};
+use engine_core::{
+    Breakdown, RejectedEntity, RejectedValue, SimulationRunner, WorldBackend, WorldState,
+};
 use engine_protocol::{
     ComponentValue, Components, EntityId, Event, FieldPath, Hit, Query, Ray, Row,
 };
@@ -135,7 +137,7 @@ impl WorldBackend for BevyBackend {
     }
 
     fn spawn(&mut self, components: &Components) -> Result<EntityId, RejectedValue> {
-        components::check_bounds(&self.schema, &Components::new(), components)?;
+        components::check_bounds(&self.schema, Some(&Components::new()), components)?;
         let id = self.next_id;
         let entity = components::spawn(self.app.world_mut(), &self.schema, id, components)?;
         self.entities.insert(id, entity);
@@ -145,7 +147,7 @@ impl WorldBackend for BevyBackend {
 
     fn write(&mut self, id: EntityId, components: &Components) -> Result<(), RejectedValue> {
         let before = self.read(id).unwrap_or_default();
-        components::check_bounds(&self.schema, &before, components)?;
+        components::check_bounds(&self.schema, Some(&before), components)?;
         let world = self.app.world_mut();
         if let Some(&entity) = self.entities.get(&id)
             && let Ok(mut entity) = world.get_entity_mut(entity)
@@ -178,11 +180,13 @@ impl WorldBackend for BevyBackend {
 
     // A fresh `App` is the only cheap way to be sure that nothing survives: avian3d keeps contacts,
     // impulses, sleep timers and search trees in private resources.
-    fn restore(&mut self, state: &WorldState) -> Result<(), RejectedValue> {
+    fn restore(&mut self, state: &WorldState) -> Result<(), RejectedEntity> {
         let mut app = simulation::app();
         let mut entities = BTreeMap::new();
         for (&id, components) in &state.entities {
-            let entity = components::spawn(app.world_mut(), &self.schema, id, components)?;
+            let entity = components::check_bounds(&self.schema, None, components)
+                .and_then(|()| components::spawn(app.world_mut(), &self.schema, id, components))
+                .map_err(|value| RejectedEntity { id, value })?;
             entities.insert(id, entity);
         }
         self.app = app;
@@ -193,7 +197,7 @@ impl WorldBackend for BevyBackend {
 }
 
 impl SimulationRunner for BevyBackend {
-    fn begin(&mut self) -> Result<(), RejectedValue> {
+    fn begin(&mut self) -> Result<(), RejectedEntity> {
         self.restore(&self.capture())
     }
 

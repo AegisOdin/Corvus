@@ -77,6 +77,12 @@ fn commands_parse() {
         Command::Scripts {
             paths: vec!["scripts/rules.luau".into()],
         },
+        Command::Save {
+            path: "levels/1.scene".into(),
+        },
+        Command::Load {
+            path: "levels/1.scene".into(),
+        },
         Command::Spawn(Spawn {
             add: vec!["Player".into()],
             fields: BTreeMap::from([
