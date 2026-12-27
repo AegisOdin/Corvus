@@ -22,6 +22,8 @@ pub(crate) struct Setup<'a> {
     pub schema: &'a Components,
     pub scripts: &'a [Source],
     pub frames: u32,
+    /// The names of the events to report. What scripts print is always reported.
+    pub watch: &'a [String],
 }
 
 impl Setup<'_> {
@@ -32,8 +34,10 @@ impl Setup<'_> {
         scripts: &mut S,
         seed: u64,
         inputs: &[&InputSpan],
-        is_watched: impl Fn(&Event) -> bool,
     ) -> Result<Trace, EngineError> {
+        let is_watched = |event: &Event| {
+            matches!(event, Event::Print(_)) || self.watch.iter().any(|it| it == event.name())
+        };
         scripts.begin(self.scripts, seed)?;
         backend.begin(self.world)?;
         let mut trace = Vec::new();
@@ -114,14 +118,7 @@ impl Setup<'_> {
                     return traces;
                 };
                 let inputs: Vec<_> = playtest.inputs.iter().chain(&variant.inputs).collect();
-                let is_watched = |event: &Event| playtest.watch.iter().any(|it| it == event.name());
-                let trace = self.play(
-                    &mut backend,
-                    &mut scripts,
-                    variant.seed,
-                    &inputs,
-                    is_watched,
-                );
+                let trace = self.play(&mut backend, &mut scripts, variant.seed, &inputs);
                 traces.push((index, trace));
             }
         };
