@@ -88,20 +88,26 @@ impl Scene {
         }
         // A crash or a full disk in the middle of a write must not cost the last good scene.
         let draft = format!("{path}.{}.tmp", process::id());
-        let written = File::create(&draft)
-            .and_then(|mut file| {
-                file.write_all(self.to_string().as_bytes())?;
-                file.sync_all()
-            })
-            .and_then(|()| fs::rename(&draft, path));
-        written.map_err(|error| {
-            // The first error is the one to report, and there may be no draft to remove.
-            let _ = fs::remove_file(&draft);
-            match error.kind() {
-                io::ErrorKind::NotFound => unusable(path, "its folder does not exist"),
-                _ => unusable(path, error),
+        let mut file = File::create_new(&draft).map_err(|error| match error.kind() {
+            io::ErrorKind::NotFound => unusable(path, "its folder does not exist"),
+            // Not `AlreadyExists`, because Windows denies access instead if it is a folder.
+            _ if fs::symlink_metadata(&draft).is_ok() => {
+                let reason = "already exists, and save needs this path for its draft";
+                unusable(&draft, reason)
             }
-        })
+            _ => unusable(path, error),
+        })?;
+        let written = file
+            .write_all(self.to_string().as_bytes())
+            .and_then(|()| file.sync_all());
+        drop(file);
+        written
+            .and_then(|()| fs::rename(&draft, path))
+            .map_err(|error| {
+                // The first error is the one to report.
+                let _ = fs::remove_file(&draft);
+                unusable(path, error)
+            })
     }
 
     /// On failure, also returns the number of the line that has the problem.

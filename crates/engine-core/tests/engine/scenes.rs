@@ -337,21 +337,30 @@ fn saving_replaces_scenes_and_nothing_else() {
 }
 
 #[test]
-fn a_save_that_fails_halfway_keeps_the_previous_scene() {
+fn a_save_that_fails_keeps_the_previous_scene_and_whatever_is_in_the_way() {
     let mut engine = engine(&[r#"{"cmd":"spawn"}"#]);
     let first = save(&mut engine, "interrupted.scene");
     let (save, path) = file("save", "interrupted.scene");
     let draft = format!("{path}.{}.tmp", std::process::id());
     assert!(!Path::new(&draft).exists());
-
-    // A folder in the place of the draft makes the write fail on every platform.
-    fs::create_dir_all(&draft).unwrap();
     run(&mut engine, &[r#"{"cmd":"spawn"}"#]);
-    let response = engine.respond(&save).to_string();
+
+    let problem = "already exists, and save needs this path for its draft";
+    let refused = format!("!\tscene_error\t{draft}: {problem}\n\n");
+    fs::write(&draft, "unrelated").unwrap();
+    assert_eq!(engine.respond(&save).to_string(), refused);
+    assert_eq!(fs::read_to_string(&draft).unwrap(), "unrelated");
+    fs::remove_file(&draft).unwrap();
+    fs::create_dir(&draft).unwrap();
+    assert_eq!(engine.respond(&save).to_string(), refused);
     fs::remove_dir(&draft).unwrap();
-    let expected = format!("!\tscene_error\t{path}: ");
-    assert!(response.starts_with(&expected), "{response}");
-    assert_eq!(fs::read_to_string(path).unwrap(), first);
+    assert_eq!(fs::read_to_string(&path).unwrap(), first);
+
+    // No file can be renamed to an empty path, so this fails once the draft is written.
+    let response = engine.respond(r#"{"cmd":"save","path":""}"#).to_string();
+    assert!(response.starts_with("!\tscene_error\t: "), "{response}");
+    let draft = format!(".{}.tmp", std::process::id());
+    assert!(!Path::new(&draft).exists());
 }
 
 #[test]
