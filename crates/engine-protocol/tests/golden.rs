@@ -279,6 +279,14 @@ fn eventful_run() -> Trace {
 }
 
 #[test]
+fn only_signals_have_names_that_are_not_reserved() {
+    let mut events = eventful_run().events;
+    events.retain(|it| !matches!(it.event, Event::Signal { .. }));
+    let names: Vec<_> = events.iter().map(|it| it.event.name()).collect();
+    assert_eq!(names, Event::RESERVED);
+}
+
+#[test]
 fn trace_prints_one_event_per_line() {
     let response = Response::Trace(eventful_run());
     assert_eq!(response.to_string(), include_str!("golden/trace.tsv"));

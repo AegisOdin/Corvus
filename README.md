@@ -155,7 +155,7 @@ function on_trigger(sensor, body) end -- a body entered a sensor
 | `world.despawn(id)` | |
 | `world.raycast(from, dir, max, ignore)` | Id, distance and point of the nearest solid, or `nil`. The last two are optional: how far to look, and the id of an entity that the ray passes through |
 | `held("Jump")` | Whether the input is held in this frame |
-| `signal("Reached", "Goal")` | Adds `Reached(Goal)` to the trace of whoever watches `Reached` |
+| `signal("Reached", "Goal")` | Adds `Reached(Goal)` to the trace of whoever watches `Reached`. Fails with the names of the engine's own events: `Collision`, `Trigger`, `Sound` and `print` |
 | `sound("sounds/win.ogg")` | Plays a WAV or Ogg Vorbis file, and adds `Sound(sounds/win.ogg)` to the trace of whoever watches `Sound` |
 | `print(...)` | Always added to the trace of `simulate`, and to that of a `playtest` that watches `print` |
 
