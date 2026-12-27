@@ -1,0 +1,42 @@
+# Agent guide
+
+Game engine operated by AI agents. Hexagonal Rust workspace; read `ARCHITECTURE.md` before moving
+code between crates. The current phase is in the `README.md` roadmap.
+
+## Verify
+
+A task is done only when all three pass:
+
+```sh
+cargo fmt --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
+## Architecture rules
+
+- Only `engine-bevy` depends on `bevy*`, `avian3d` or `wgpu`.
+- `engine-bevy` exposes no Bevy type in its public API, re-exports included. No test catches this.
+- `engine-bevy` and `engine-scripting` never depend on each other. `engine-cli` wires them together.
+- To change a crate edge, update `crates/engine-cli/tests/architecture.rs` and `ARCHITECTURE.md` in
+  the same change.
+
+## Code rules
+
+- No trait, factory or wrapper without two real implementations. The `engine-core` ports are the
+  only exception.
+- No `unwrap` or `expect` outside tests. Libraries return typed errors built with `thiserror`.
+- Comments explain a non-obvious why. Never restate the code.
+- No dead code, empty `TODO`s or dependencies added ahead of use. The phase 1 skeleton is the one
+  exception, so the root manifest allows `unused_dependencies` until phase 4.
+- One vertical slice per change, with its test.
+
+## Known traps
+
+- Keep `default-features = false` on `bevy` and `avian3d`. The avian3d defaults enable the renderer
+  and parallel solving.
+- Simulations repeat bit for bit on one platform, but the same avian3d run differs between Windows
+  and Linux even with `enhanced-determinism`. Compare two runs in one test; never commit golden
+  positions.
+- `allow-unwrap-in-tests` covers `#[test]` functions and `#[cfg(test)]` modules only. Files in
+  `tests/` that have helper functions need `#![allow(clippy::unwrap_used)]`.
