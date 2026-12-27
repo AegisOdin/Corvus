@@ -2,6 +2,7 @@
 Crate
 Goal
 Health	current:int	regen:float
+Model	path:text
 Player
 Transform	pos:vec3
 
@@ -139,6 +140,24 @@ snapshot	3
 > {"cmd":"set","id":1,"fields":{"Health.current":-1}}
 !	invalid_value	Health.current: must be 0 or more
 
+> {"cmd":"set","id":1,"fields":{"Model.path":"crate.glb"}}
+~	1	+Model
+
+> {"cmd":"set","id":1,"fields":{"Model.path":"tree.glb"}}
+!	asset_error	tree.glb: does not exist
+
+> {"cmd":"set","id":1,"fields":{"Model.path":""}}
+!	invalid_value	Model.path: must name a .glb or .gltf file
+
+> {"cmd":"set","id":1,"add":["Model"],"remove":["Model"]}
+~	1	-Model
+
+> {"cmd":"set","id":1,"add":["Model"]}
+!	invalid_value	Model.path: must name a .glb or .gltf file
+
+> {"cmd":"spawn","fields":{"Model.path":"tree.glb"}}
+!	asset_error	tree.glb: does not exist
+
 > {"cmd":"set","id":9}
 !	unknown_entity	entity 9 does not exist
 
@@ -182,6 +201,7 @@ Crate
 Enemy	hp:int	speed:float
 Goal
 Health	current:int	regen:float
+Model	path:text
 Player
 Transform	pos:vec3
 

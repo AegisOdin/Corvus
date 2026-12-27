@@ -13,7 +13,7 @@ use crate::{
     },
     scene::Scene,
     state::{WorldState, diff, entity_diff},
-    world::{World, check_definition, is_finite},
+    world::{MODEL, World, check_definition, is_finite, model},
 };
 
 /// Longest side of a picture, in pixels. More than a model can make out, and within the reach of any
@@ -207,6 +207,16 @@ impl<B: WorldBackend + SimulationRunner + Renderer, S: ScriptRuntime> Engine<B, 
     /// Changes the world, the schema and the scripts together or not at all.
     fn load(&mut self, path: &str) -> Result<Response, EngineError> {
         let (scene, lines) = Scene::read(path, self.backend.schema())?;
+        // `restore` does not look at models, so that a rollback never reads the disk.
+        let mut models = BTreeSet::new();
+        for (&id, components) in &scene.world.entities {
+            if let Some(model) = model(components)
+                && models.insert(model)
+                && let Err(error) = self.world().check_model(model)
+            {
+                return Err(error.at(path, lines.of_component(id, MODEL)));
+            }
+        }
         let before = self.backend.capture();
         if let Err(error) = self.backend.restore(&scene.world) {
             let line = lines.of_value(&error);

@@ -2,7 +2,7 @@ use engine_protocol::{EntityId, FieldPath, InputSpan, ParseError, SnapshotId};
 
 use crate::{
     engine::LARGEST_CAPTURE,
-    ports::{Breakdown, RejectedEntity, RejectedValue, RenderError, ScriptError},
+    ports::{AssetError, Breakdown, RejectedEntity, RejectedValue, RenderError, ScriptError},
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -29,6 +29,8 @@ pub enum EngineError {
     Rejected(#[from] RejectedValue),
     #[error(transparent)]
     RejectedEntity(#[from] RejectedEntity),
+    #[error(transparent)]
+    Asset(#[from] AssetError),
     #[error("`{0}` is not a name: use letters, digits and _, starting with a letter")]
     InvalidName(String),
     #[error("{0} is built in and cannot be redefined")]
@@ -84,6 +86,7 @@ impl EngineError {
             Self::UnknownSnapshot(_) => "unknown_snapshot",
             Self::TypeMismatch { .. } => "type_mismatch",
             Self::NotFinite(_) | Self::Rejected(_) | Self::RejectedEntity(_) => "invalid_value",
+            Self::Asset(_) | Self::Render(RenderError::Asset(_)) => "asset_error",
             Self::InvalidName(_) | Self::BuiltIn(_) => "invalid_name",
             Self::Physics(_) => "physics_error",
             Self::Script(_) => "script_error",

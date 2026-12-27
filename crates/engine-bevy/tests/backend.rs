@@ -656,6 +656,42 @@ fn writing_one_field_equals_writing_the_whole_entity() {
     assert_eq!(fields.len(), entities.len());
 }
 
+/// A script gives and takes models while the pile falls. Neither the trace nor any number may show it.
+#[test]
+fn models_do_not_change_a_run() {
+    let path = concat!(env!("CARGO_TARGET_TMPDIR"), "/nothing.gltf").replace('\\', "/");
+    let nothing = r#"{"asset":{"version":"2.0"},"scenes":[{"nodes":[0]}],"nodes":[{}]}"#;
+    std::fs::write(&path, nothing).unwrap();
+    let play = |has_models: bool| {
+        let model = ComponentValue::Text(path.clone());
+        let script = Edit(move |frame, mut world: World| {
+            let id = u64::from(frame % 23) + 1;
+            if has_models && frame < 100 {
+                write(&mut world, id, "Model.path", model.clone());
+            } else if has_models && frame < 115 {
+                let model = ["Model".to_owned()];
+                world.set(EntityId(id), &[], &model, &[].into()).unwrap();
+            }
+        });
+        let mut engine = Engine::new(BevyBackend::default(), script);
+        let level = messy_level();
+        run(
+            &mut engine,
+            &level.iter().map(String::as_str).collect::<Vec<_>>(),
+        );
+        let trace = run(&mut engine, &[PLAYTEST]);
+        let mut state = engine.state();
+        let models = state
+            .entities
+            .values_mut()
+            .filter_map(|it| it.remove("Model"));
+        (trace, models.count(), format!("{state:?}"))
+    };
+    let (trace, count, world) = play(false);
+    assert!(trace.contains("Collision(") && count == 0);
+    assert_eq!(play(true), (trace, 8, world));
+}
+
 #[test]
 fn gameplay_components_are_stored_as_given() {
     let mut engine = engine(&[

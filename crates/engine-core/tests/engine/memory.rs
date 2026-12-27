@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use engine_core::{
-    Breakdown, RejectedEntity, RejectedValue, RenderError, Renderer, SimulationRunner,
-    WorldBackend, WorldState,
+    AssetError, AssetStore, Breakdown, RejectedEntity, RejectedValue, RenderError, Renderer,
+    SimulationRunner, WorldBackend, WorldState,
 };
 use engine_protocol::{
     Capture, ComponentValue, Components, EntityId, Event, FieldPath, Hit, Query, Ray, Row, Vec3,
@@ -33,6 +33,10 @@ impl MemoryBackend {
                         ("current".into(), ComponentValue::Int(3)),
                         ("regen".into(), ComponentValue::Float(0.0)),
                     ]),
+                ),
+                (
+                    "Model".into(),
+                    BTreeMap::from([("path".into(), ComponentValue::Text(String::new()))]),
                 ),
                 ("Player".into(), BTreeMap::new()),
                 ("Transform".into(), BTreeMap::from([("pos".into(), origin)])),
@@ -239,5 +243,18 @@ impl SimulationRunner for MemoryBackend {
 impl Renderer for MemoryBackend {
     fn draw(&mut self, _world: &WorldState, _capture: &Capture) -> Result<(), RenderError> {
         Err(RenderError::NoGpu("this backend cannot draw".into()))
+    }
+}
+
+/// There is only one file.
+impl AssetStore for MemoryBackend {
+    fn check_model(&self, path: &str) -> Result<(), AssetError> {
+        if path == "crate.glb" {
+            return Ok(());
+        }
+        Err(AssetError {
+            path: path.into(),
+            reason: "does not exist".into(),
+        })
     }
 }

@@ -1,25 +1,46 @@
 //! Draws worlds in an `App` of its own, so nothing here can reach the simulation.
 
-use std::{fmt::Display, fs, sync::mpsc};
+use std::{
+    collections::BTreeMap,
+    fmt::Display,
+    fs, mem,
+    path::{Path, PathBuf},
+    sync::{Arc, mpsc},
+};
 
 use bevy::{
     app::TaskPoolPlugin,
-    asset::{AssetPlugin, RenderAssetUsages},
-    camera::{CameraPlugin, ClearColorConfig, RenderTarget, ScalingMode},
+    asset::{
+        AssetApp, AssetLoadError, AssetPlugin, AssetServer, LoadState, RenderAssetUsages,
+        io::{
+            AssetSourceBuilder, AssetSourceId,
+            memory::{Dir, MemoryAssetReader, Value},
+        },
+    },
+    camera::{
+        CameraPlugin, ClearColorConfig, RenderTarget, ScalingMode, primitives::Aabb,
+        visibility::DynamicSkinnedMeshBounds,
+    },
     core_pipeline::{CorePipelinePlugin, tonemapping::Tonemapping},
     diagnostic::FrameCountPlugin,
+    ecs::entity::EntityHashMap,
+    gltf::{Gltf, GltfLoaderSettings, GltfPlugin},
     image::ImagePlugin,
     light::{
         CascadeShadowConfig, CascadeShadowConfigBuilder, LightPlugin, NotShadowCaster,
         cluster::GlobalClusterSettings,
     },
-    mesh::MeshPlugin,
+    mesh::{
+        MeshPlugin,
+        morph::{MeshMorphWeights, MorphWeights},
+        skinning::SkinnedMesh,
+    },
     pbr::PbrPlugin,
     prelude::{
-        AlphaMode, AmbientLight, App, Assets, Camera, Camera3d, Capsule3d, Color, Component,
-        Cuboid, DirectionalLight, Entity, Handle, Image, Mesh, Mesh3d, MeshMaterial3d,
-        OrthographicProjection, PerspectiveProjection, Projection, Resource, Sphere,
-        StandardMaterial, Transform, TransformPlugin, Vec3, With,
+        AlphaMode, AmbientLight, App, Assets, Camera, Camera3d, Capsule3d, ChildOf, Color,
+        Component, Cuboid, DirectionalLight, Entity, GlobalTransform, Handle, Image, Mesh, Mesh3d,
+        MeshMaterial3d, Mut, OrthographicProjection, PerspectiveProjection, Projection, Resource,
+        Sphere, StandardMaterial, Transform, TransformPlugin, Vec3, Visibility, With, World,
     },
     render::{
         RenderApp, RenderPlugin,
@@ -33,11 +54,15 @@ use bevy::{
     tasks::block_on,
     time::TimePlugin,
     window::{ExitCondition, WindowPlugin},
+    world_serialization::WorldAsset,
 };
-use engine_core::{RenderError, WorldState};
+use engine_core::{AssetError, RenderError, WorldState};
 use engine_protocol::{Capture, EntityId};
 
-use crate::components::{self, Look, Shape, ShapeKind, vector};
+use crate::{
+    components::{self, Graybox, Look, Shape, ShapeKind, vector},
+    models,
+};
 
 const BACKGROUND: Color = Color::srgb(0.85, 0.89, 0.93);
 
@@ -45,8 +70,12 @@ const BACKGROUND: Color = Color::srgb(0.85, 0.89, 0.93);
 /// show where a body stands.
 const SHADOW_REACH: f32 = 200.0;
 
-/// The first picture has every shader after 4 frames. Many more mean that it will never be complete.
+/// The first picture has every shader after 4 frames, and a thousand models are ready after 1. Many
+/// more mean that it will never be complete.
 const MOST_FRAMES: usize = 100;
+
+/// The folder of `Studio::files` with the models that the next picture adds.
+const LOADING: &str = "loading";
 
 /// Everything that pictures share. Setting it up is slow, so it is kept from one to the next.
 pub(crate) struct Studio {
@@ -55,6 +84,17 @@ pub(crate) struct Studio {
     sun: Entity,
     cube: Handle<Mesh>,
     ball: Handle<Mesh>,
+    /// Where bevy finds the models that it has to load.
+    files: Dir,
+    /// What the last picture showed, by path.
+    models: BTreeMap<String, Model>,
+    /// How many models were loaded so far.
+    loads: u64,
+}
+
+struct Model {
+    bytes: Arc<Vec<u8>>,
+    gltf: Handle<Gltf>,
 }
 
 /// An entity of the world being drawn.
@@ -67,8 +107,16 @@ struct Failure(String);
 
 impl Studio {
     pub fn new() -> Result<Self, RenderError> {
+        let files = Dir::default();
+        let reader = MemoryAssetReader {
+            root: files.clone(),
+        };
         let mut app = App::new();
-        app.add_plugins((
+        app.register_asset_source(
+            AssetSourceId::Default,
+            AssetSourceBuilder::new(move || Box::new(reader.clone())),
+        )
+        .add_plugins((
             TaskPoolPlugin::default(),
             FrameCountPlugin,
             TimePlugin,
@@ -88,8 +136,11 @@ impl Studio {
             CameraPlugin,
             LightPlugin,
             CorePipelinePlugin,
+            GltfPlugin::default(),
             PbrPlugin::default(),
         ))
+        // `GltfPlugin` leaves this to a plugin that also needs the features that `unpack` avoids.
+        .init_asset::<WorldAsset>()
         .insert_resource(RenderErrorHandler(|error, world, _| {
             world.insert_resource(Failure(format!("{:?} {}", error.ty, error.description)));
             RenderErrorPolicy::StopRendering
@@ -134,34 +185,107 @@ impl Studio {
             sun,
             cube,
             ball,
+            files,
+            models: BTreeMap::new(),
+            loads: 0,
         })
     }
 
     /// Returns the red, green and blue of every pixel, row by row from the top.
     pub fn shoot(&mut self, state: &WorldState, shot: &Capture) -> Result<Vec<u8>, RenderError> {
-        let far = self.furnish(state, vector(shot.from));
-        self.aim(shot, far);
+        self.load(state)?;
+        self.furnish(state);
+        // Places and measures every mesh, which takes the whole hierarchy of a model.
+        self.app.update();
+        self.aim(shot);
         self.develop()?;
         self.pixels(shot.size)
     }
 
-    /// Replaces what the last picture showed with `state`. Returns the distance from the camera to
-    /// the farthest point of it.
-    fn furnish(&mut self, state: &WorldState, from: Vec3) -> f32 {
+    /// Loads the models that `state` shows and forgets the others. Those whose files did not change
+    /// stay as they are, because decoding can take longer than everything else.
+    fn load(&mut self, state: &WorldState) -> Result<(), RenderError> {
+        self.files.remove_dir(Path::new(LOADING));
+        let mut last = mem::take(&mut self.models);
+        let mut models = BTreeMap::new();
+        let looks = state.entities.values().filter_map(components::look);
+        for (_, look) in looks {
+            let Look::Model(path) = look else {
+                continue;
+            };
+            if models.contains_key(path) {
+                continue;
+            }
+            let bytes = models::read(path)?;
+            let model = match last.remove(path) {
+                Some(model) if *model.bytes == bytes => model,
+                _ => self.start_loading(bytes),
+            };
+            models.insert(path.to_owned(), model);
+        }
+        for _ in 0..MOST_FRAMES {
+            let server = self.app.world().resource::<AssetServer>();
+            let mut is_complete = true;
+            for (path, model) in &models {
+                match server.load_state(&model.gltf) {
+                    LoadState::Loaded => {}
+                    LoadState::Failed(error) => {
+                        return Err(RenderError::Asset(AssetError {
+                            path: path.clone(),
+                            reason: broken(&error),
+                        }));
+                    }
+                    _ => is_complete = false,
+                }
+            }
+            if is_complete {
+                self.models = models;
+                return Ok(());
+            }
+            self.app.update();
+        }
+        Err(failed("its models are still not ready"))
+    }
+
+    fn start_loading(&mut self, bytes: Vec<u8>) -> Model {
+        let bytes = Arc::new(bytes);
+        // Bevy would show the old content again if a name came back.
+        self.loads += 1;
+        let name = PathBuf::from(format!("{LOADING}/{}.glb", self.loads));
+        self.files.insert_asset(&name, Value::Vec(bytes.clone()));
+        let server = self.app.world().resource::<AssetServer>();
+        let gltf = server
+            .load_builder()
+            .with_settings(|settings: &mut GltfLoaderSettings| {
+                settings.load_cameras = false;
+                settings.load_lights = false;
+            })
+            .load(name);
+        Model { bytes, gltf }
+    }
+
+    /// Replaces what the last picture showed with `state`.
+    fn furnish(&mut self, state: &WorldState) {
         let world = self.app.world_mut();
         let mut props = world.query_filtered::<Entity, With<Prop>>();
         for prop in props.iter(world).collect::<Vec<_>>() {
             world.despawn(prop);
         }
-        let mut far: f32 = 1.0;
         for (&id, components) in &state.entities {
-            let Some(look) = components::look(components) else {
+            let Some((mut place, look)) = components::look(components) else {
                 continue;
             };
-            let Shape { kind, size } = look.shape;
-            let mut place = look.place;
-            let radius = (size * place.scale).length() / 2.0;
-            far = far.max(from.distance(place.translation) + radius);
+            let graybox = match look {
+                Look::Graybox(graybox) => graybox,
+                Look::Model(path) => {
+                    let prop = world.spawn((Prop, place, Visibility::default())).id();
+                    if let Some(model) = self.models.get(path) {
+                        unpack(world, &model.gltf, prop);
+                    }
+                    continue;
+                }
+            };
+            let Shape { kind, size } = graybox.shape;
             let mesh = match kind {
                 ShapeKind::Cuboid => self.cube.clone(),
                 ShapeKind::Sphere => self.ball.clone(),
@@ -174,8 +298,8 @@ impl Studio {
                 place.scale *= size;
             }
             let material = StandardMaterial {
-                base_color: color(id, &look),
-                alpha_mode: if look.sensor {
+                base_color: color(id, &graybox),
+                alpha_mode: if graybox.sensor {
                     AlphaMode::Blend
                 } else {
                     AlphaMode::Opaque
@@ -188,15 +312,15 @@ impl Studio {
                 .resource_mut::<Assets<StandardMaterial>>()
                 .add(material);
             let mut prop = world.spawn((Prop, Mesh3d(mesh), MeshMaterial3d(material), place));
-            if look.sensor {
+            if graybox.sensor {
                 prop.insert(NotShadowCaster);
             }
         }
-        far
     }
 
-    fn aim(&mut self, shot: &Capture, far: f32) {
+    fn aim(&mut self, shot: &Capture) {
         let (from, at) = (vector(shot.from), vector(shot.at));
+        let far = self.depth(from);
         // Straight up and straight down keep x to the right, as if the camera had tilted from a
         // view along -z.
         let up = if from.x == at.x && from.z == at.z {
@@ -237,6 +361,17 @@ impl Studio {
         }
         .build();
         world.entity_mut(self.sun).insert(shadows);
+    }
+
+    /// The distance from `eye` to the farthest point of what there is to see.
+    fn depth(&mut self, eye: Vec3) -> f32 {
+        let world = self.app.world_mut();
+        let mut meshes = world.query::<(&Aabb, &GlobalTransform)>();
+        let far = meshes.iter(world).map(|(aabb, place)| {
+            let center = place.affine().transform_point3a(aabb.center);
+            eye.distance(center.into()) + place.radius_vec3a(aabb.half_extents)
+        });
+        far.fold(1.0, f32::max)
     }
 
     /// Renders until two frames in a row had every shader they need. One is not enough, because bevy
@@ -339,16 +474,74 @@ fn gpu() -> Result<RenderCreation, RenderError> {
 
 /// Depends on nothing but the entity, so that agents can follow it from one picture to the next.
 /// What is part of the scenery has a dull color, and what moves or reacts has a vivid one.
-fn color(id: EntityId, look: &Look) -> Color {
+fn color(id: EntityId, graybox: &Graybox) -> Color {
     // The golden angle keeps the hues of neighbouring ids far apart.
     let hue = (id.0 as f64 * 137.507_764) % 360.0;
-    let (lightness, chroma) = if look.moves || look.sensor {
+    let (lightness, chroma) = if graybox.moves || graybox.sensor {
         (0.65, 0.17)
     } else {
         (0.75, 0.05)
     };
-    let alpha = if look.sensor { 0.45 } else { 1.0 };
+    let alpha = if graybox.sensor { 0.45 } else { 1.0 };
     Color::oklcha(lightness, chroma, hue as f32, alpha)
+}
+
+/// Puts the scene of `gltf` below `prop`. Bevy can do it too, but only with the features `serialize`
+/// and `reflect_auto_register`, which would slow down every `App`, those that simulate included.
+fn unpack(world: &mut World, gltf: &Handle<Gltf>, prop: Entity) {
+    world.resource_scope(|world, scenes: Mut<Assets<WorldAsset>>| {
+        let gltf = world.resource::<Assets<Gltf>>().get(gltf);
+        let scene = gltf.and_then(|it| it.default_scene.as_ref().or(it.scenes.first()));
+        let Some(scene) = scene.and_then(|it| scenes.get(it)) else {
+            return;
+        };
+        let nodes = || {
+            let all = scene.world.iter_entities();
+            all.filter_map(|node| Some((node, *node.get::<Transform>()?)))
+        };
+        let copies: EntityHashMap<Entity> = nodes()
+            .map(|(node, _)| (node.id(), world.spawn_empty().id()))
+            .collect();
+        let copy_of = |node: Entity| copies.get(&node).copied().unwrap_or(prop);
+        for (node, place) in nodes() {
+            let parent = node
+                .get::<ChildOf>()
+                .map_or(prop, |it| copy_of(it.parent()));
+            let mut copy = world.entity_mut(copy_of(node.id()));
+            copy.insert((place, Visibility::default(), ChildOf(parent)));
+            if let Some(weights) = node.get::<MorphWeights>() {
+                copy.insert(weights.clone());
+            }
+            if let Ok((mesh, material)) =
+                node.get_components::<(&Mesh3d, &MeshMaterial3d<StandardMaterial>)>()
+            {
+                copy.insert((mesh.clone(), material.clone()));
+            }
+            if let Some(MeshMorphWeights::Reference(weights)) = node.get() {
+                copy.insert(MeshMorphWeights::Reference(copy_of(*weights)));
+            }
+            if let Some(skin) = node.get::<SkinnedMesh>() {
+                let skin = SkinnedMesh {
+                    inverse_bindposes: skin.inverse_bindposes.clone(),
+                    joints: skin.joints.iter().map(|&it| copy_of(it)).collect(),
+                };
+                copy.insert((skin, DynamicSkinnedMeshBounds));
+            }
+        }
+    });
+}
+
+/// What the author of a model needs to know, without the name that bevy knows it by.
+fn broken(error: &AssetLoadError) -> String {
+    let AssetLoadError::AssetLoaderError(error) = error else {
+        return "cannot be drawn".to_owned();
+    };
+    // Bevy appends a backtrace when `RUST_BACKTRACE` is set.
+    let reason = error.error().to_string();
+    format!(
+        "cannot be drawn: {}",
+        reason.lines().next().unwrap_or_default()
+    )
 }
 
 fn failed(reason: impl Display) -> RenderError {

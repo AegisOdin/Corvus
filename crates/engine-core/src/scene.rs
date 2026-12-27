@@ -48,7 +48,11 @@ pub(crate) struct Lines {
 
 impl Lines {
     pub fn of_value(&self, error: &RejectedEntity) -> usize {
-        let key = (error.id, error.value.path.component.clone());
+        self.of_component(error.id, &error.value.path.component)
+    }
+
+    pub fn of_component(&self, id: EntityId, component: &str) -> usize {
+        let key = (id, component.to_owned());
         self.components.get(&key).copied().unwrap_or(1)
     }
 
