@@ -5,8 +5,8 @@ use std::{
 };
 
 use engine_protocol::{
-    Capture, Change, Command, ComponentValue, Components, Event, Failure, FieldPath, Playtest,
-    Response, Simulation, SnapshotId,
+    Capture, Change, Command, ComponentValue, Components, Failure, FieldPath, Playtest, Response,
+    Simulation, SnapshotId,
 };
 
 use crate::{
@@ -256,9 +256,7 @@ where
             schema: &self.schema,
             scripts: &scripts,
             frames: simulation.frames,
-        };
-        let is_watched = |event: &Event| {
-            matches!(event, Event::Print(_)) || simulation.watch.iter().any(|it| it == event.name())
+            watch: &simulation.watch,
         };
         let inputs: Vec<_> = simulation.inputs.iter().collect();
         let trace = setup.play(
@@ -266,7 +264,6 @@ where
             &mut self.scripts,
             simulation.seed,
             &inputs,
-            is_watched,
         )?;
         Ok(Response::Trace(trace))
     }
@@ -316,6 +313,7 @@ where
             schema: &self.schema,
             scripts: &scripts,
             frames: playtest.frames,
+            watch: &playtest.watch,
         };
         Ok(Response::Traces(setup.play_all::<B, S>(playtest, threads)?))
     }

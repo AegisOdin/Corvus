@@ -228,7 +228,7 @@ fn a_broken_file_is_rejected_with_its_path_and_changes_nothing() {
         )
         .into_bytes();
     let image = |uri: &str| textured(&format!(r#"{{"uri": "{uri}"}}"#)).into_bytes();
-    let files: [(&str, Vec<u8>, &str); 35] = [
+    let files: [(&str, Vec<u8>, &str); 38] = [
         (
             "empty.glb",
             vec![],
@@ -388,6 +388,24 @@ fn a_broken_file_is_rejected_with_its_path_and_changes_nothing() {
             "bufferViews[2] is outside of its buffer",
         ),
         (
+            "empty_view.gltf",
+            with(r#""byteLength": 24"#, r#""byteLength": 0"#),
+            "is not valid glTF: bufferViews[2] is empty",
+        ),
+        (
+            "no_items.gltf",
+            with(r#""count": 12"#, r#""count": 0"#),
+            "is not valid glTF: accessors[2] has a count of zero",
+        ),
+        (
+            "no_sparse_items.gltf",
+            with(
+                r#""count": 12"#,
+                r#""count": 12, "sparse": {"count": 0, "indices": {"bufferView": 2, "byteOffset": 25, "componentType": 5123}, "values": {"bufferView": 2}}"#,
+            ),
+            "is not valid glTF: accessors[2] has a count of zero",
+        ),
+        (
             "accessor.gltf",
             with(r#""count": 12"#, r#""count": 13"#),
             "accessors[2] does not fit in its bufferView",
@@ -449,6 +467,30 @@ fn a_broken_file_is_rejected_with_its_path_and_changes_nothing() {
         reject(&write(&format!("broken/{name}"), content), reason);
     }
     assert_eq!(engine.state(), before);
+}
+
+/// The image is an empty view that starts after the end of its buffer.
+#[test]
+fn an_image_of_no_bytes_does_not_end_the_session() {
+    let json = r#"{
+        "asset": {"version": "2.0"}, "scenes": [{"nodes": [0]}], "nodes": [{}],
+        "images": [{"bufferView": 0, "mimeType": "image/png"}],
+        "bufferViews": [{"buffer": 0, "byteOffset": 8, "byteLength": 0}],
+        "buffers": [{"byteLength": 4}]
+    }"#;
+    let path = write("no_bytes/image.glb", glb(json, &[0; 4]));
+    let good = write("no_bytes/L.glb", single(L));
+    let mut engine = engine(&[r#"{"cmd":"spawn"}"#, &assign(&good)]);
+    let before = engine.state();
+    let spawn = format!(r#"{{"cmd":"spawn","fields":{{"Model.path":"{path}"}}}}"#);
+    for command in [assign(&path), spawn] {
+        assert_eq!(
+            engine.respond(&command).to_string(),
+            format!("!\tasset_error\t{path}: is not valid glTF: bufferViews[0] is empty\n\n")
+        );
+        assert_eq!(engine.state(), before);
+        run(&mut engine, &[r#"{"cmd":"snapshot"}"#]);
+    }
 }
 
 #[test]
