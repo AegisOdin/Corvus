@@ -1,0 +1,5 @@
+Goal
+Health	current:int	immune:bool	regen:float
+Label	text:text
+Transform	pos:vec3
+

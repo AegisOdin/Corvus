@@ -1,0 +1,13 @@
+{"cmd":"schema"
+not json
+{}
+{"cmd":"teleport"}
+{"cmd":"schema","verbose":true}
+{"cmd":"query","selct":["Transform.pos"]}
+{"cmd":"query","select":["Transform"]}
+{"cmd":"query","select":["Transform.pos.x"]}
+{"cmd":"query","near":{"at":[0,0],"radius":1}}
+{"cmd":"set","id":-1}
+{"cmd":"set","id":7,"fields":{"Transform.pos":{"x":1}}}
+{"cmd":"simulate","frames":180}
+{"cmd":"simulate","frames":180,"inputs":[["Jump",40]],"watch":[]}

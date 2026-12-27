@@ -4,8 +4,9 @@ Corvus is an open source, local-first game engine that AI agents operate through
 protocol. Agents build, inspect, edit and playtest a game without a window or a GPU; people open the
 same game in a window and play it.
 
-> **Status: phase 1 of 5.** The workspace, crate boundaries and CI are in place. The engine does not
-> run yet, and `corvus` is an empty binary. See the [roadmap](#roadmap).
+> **Status: phase 2 of 5.** The protocol and the domain rules work and are tested against an
+> in-memory world. The Bevy backend does not exist yet, so `corvus` is still an empty binary. See the
+> [roadmap](#roadmap).
 
 ## Vision
 
@@ -48,37 +49,43 @@ cargo test --workspace
 
 ## Example session
 
-This is the design target, not working output. Phase 2 fixes the exact format with golden tests.
-
-An agent moves a crate, playtests the level, sees that the player no longer reaches the goal, and
-undoes the change:
+A level has a player (1), a crate at x = 6 (2) and a goal at x = 10 (3). The agent moves the crate,
+plays the level, sees that the scripted jump now ends in a collision, and undoes the change:
 
 ```text
 > {"cmd":"query","select":["Transform.pos"],"with":["Crate"]}
 id	Transform.pos
-7	6.00,0.50,0.00
+2	6,0,0
 
 > {"cmd":"snapshot"}
 snapshot	1
 
-> {"cmd":"set","id":7,"Transform.pos":[4,0.5,0]}
-~	7	Transform.pos	4.00,0.50,0.00
+> {"cmd":"set","id":2,"fields":{"Transform.pos":[8,0,0]}}
+~	2	Transform.pos=8,0,0
 
-> {"cmd":"simulate","frames":180,"seed":1,"inputs":[[0,"MoveRight"],[60,"Jump"]],"watch":["Collision","Reached"]}
-frame	event
-48	Collision(3,7)
+> {"cmd":"simulate","frames":180,"inputs":[["MoveRight",0,180],["Jump",40,41]],"watch":["Collision","Reached"]}
+75	Collision(1,2)
 
 > {"cmd":"rollback","snapshot":1}
-~	7	Transform.pos	6.00,0.50,0.00
+~	1	Transform.pos=0,0,0
+~	2	Transform.pos=6,0,0
+
+> {"cmd":"simulate","frames":180,"inputs":[["MoveRight",0,180],["Jump",40,41]],"watch":["Collision","Reached"]}
+99	Reached(Goal)
 ```
+
+A test replays this session against the in-memory world, so it always matches the code. A blank line
+ends each response, and an empty response means success with nothing to report. The complete format is
+in the golden files of [`engine-protocol`](crates/engine-protocol/tests/golden) and
+[`engine-core`](crates/engine-core/tests/golden).
 
 ## Roadmap
 
 | Phase | Scope | Status |
 | --- | --- | --- |
 | 1 | Workspace, crate boundaries, docs, CI | Done |
-| 2 | Protocol, core traits, golden tests | Next |
-| 3 | Headless deterministic simulation, physics, queries, diffs, transactions | Planned |
+| 2 | Protocol, core traits, golden tests | Done |
+| 3 | Headless deterministic simulation, physics, queries, diffs, transactions | Next |
 | 4 | Luau scripting with hot reload, end-to-end platformer test | Planned |
 | 5 | PNG capture, glTF assets, audio, windowed mode | Planned |
 

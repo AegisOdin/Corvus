@@ -19,19 +19,26 @@ leaking through a public signature. Reviewers watch for that.
 
 ## Ports
 
-The signatures arrive in phase 2. The responsibilities are settled:
+The traits live in `crates/engine-core/src/ports.rs`, with their contracts in the doc comments.
 
 | Port | Responsibility | Adapter |
 | --- | --- | --- |
-| `WorldBackend` | Spawn, despawn, read, write and query entities; capture and restore state | `engine-bevy` |
-| `SimulationRunner` | Advance fixed steps with a seed and per-frame inputs; return the event trace | `engine-bevy` |
-| `AssetStore` | Provide primitives, models and sounds | `engine-bevy` |
-| `ScriptRuntime` | Load, reload and call gameplay scripts | `engine-scripting` |
+| `WorldBackend` | Store entities: schema, query, read, write, spawn, despawn, capture, restore | `engine-bevy` |
+| `SimulationRunner` | Advance one 1/60 s step with the held actions and return its events | `engine-bevy` |
+| `ScriptRuntime` | Load, reload and run gameplay scripts | `engine-scripting` |
+| `AssetStore` | Make asset files available to components | `engine-bevy` |
+
+`WorldBackend` and `SimulationRunner` already have an implementation, the in-memory backend in
+`crates/engine-core/tests/engine/memory.rs`. `ScriptRuntime` and `AssetStore` have none until phases 4
+and 5, so expect their signatures to move.
+
+Ports stay small on purpose. Defaults, type checks, snapshots, diffs, input timing and the frame loop
+live in `engine-core::Engine`, so a new backend inherits them.
 
 ## Path of a command
 
 1. `engine-cli` reads a JSONL line and parses it into an `engine-protocol` command.
-2. `engine-core` validates it against the domain rules.
+2. `engine-core::Engine` checks it against the schema and the domain rules.
 3. An adapter runs it and translates between neutral and native types.
 4. `engine-protocol` formats the result as TSV or a diff, and `engine-cli` writes it out.
 
@@ -39,8 +46,13 @@ The signatures arrive in phase 2. The responsibilities are settled:
 
 - **Entity ids belong to the protocol.** An adapter maps `EntityId` to its native handle and never
   sends the handle to an agent.
-- **Simulation is deterministic on a given platform.** The step is fixed at 1/60 s, physics is
-  single-threaded, and randomness comes from the seed. Results may differ between operating systems.
+- **`WorldState` is the whole world.** Snapshots are plain `WorldState` values. Whatever an adapter
+  keeps outside it, such as contact caches, is discarded when a run begins.
+- **A run depends only on the state, the seed and the inputs.** That is why a playtest repeats exactly
+  after a rollback. The step is fixed at 1/60 s and physics is single-threaded. Results may still
+  differ between operating systems.
+- **Snapshots nest.** `rollback` keeps its snapshot and discards later ones. `commit` discards its
+  snapshot and later ones. Snapshot ids are never reused.
 - **Rendering is optional.** Queries, transactions and simulation work without a GPU.
 
 ## Why Luau

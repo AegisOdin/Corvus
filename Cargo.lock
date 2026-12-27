@@ -1383,11 +1383,17 @@ name = "engine-core"
 version = "0.1.0"
 dependencies = [
  "engine-protocol",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
 name = "engine-protocol"
 version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.24",
+]
 
 [[package]]
 name = "engine-scripting"

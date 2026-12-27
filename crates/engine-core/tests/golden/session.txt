@@ -1,0 +1,158 @@
+> {"cmd":"schema"}
+Crate
+Goal
+Health	current:int	regen:float
+Player
+Transform	pos:vec3
+
+> {"cmd":"spawn","add":["Player"],"fields":{"Transform.pos":[0,0,0],"Health.regen":1}}
++	1	Health,Player,Transform
+
+> {"cmd":"spawn","add":["Crate"],"fields":{"Transform.pos":[6,0,0]}}
++	2	Crate,Transform
+
+> {"cmd":"spawn","add":["Goal","Transform"]}
++	3	Goal,Transform
+
+> {"cmd":"set","id":3,"fields":{"Transform.pos":[10,0,0]}}
+~	3	Transform.pos=10,0,0
+
+> {"cmd":"set","id":3,"fields":{"Transform.pos":[10,0,0]}}
+
+> {"cmd":"query"}
+id
+1
+2
+3
+
+> {"cmd":"query","select":["Health.current","Health.regen"]}
+id	Health.current	Health.regen
+1	3	1
+
+> {"cmd":"query","select":["Transform.pos"],"without":["Player"]}
+id	Transform.pos
+2	6,0,0
+3	10,0,0
+
+> {"cmd":"query","select":["Transform.pos"],"near":{"at":[5,0,0],"radius":1}}
+id	Transform.pos
+2	6,0,0
+
+> {"cmd":"query","select":["Transform.pos"],"in_aabb":{"min":[0,0,0],"max":[6,1,1]}}
+id	Transform.pos
+1	0,0,0
+2	6,0,0
+
+> {"cmd":"query","select":["Transform.pos"],"near":{"at":[100,0,0],"radius":1}}
+id	Transform.pos
+
+> {"cmd":"snapshot"}
+snapshot	1
+
+> {"cmd":"simulate","frames":10,"inputs":[["MoveRight",2,7]],"watch":["Collision","Reached"]}
+
+> {"cmd":"diff","since":1}
+~	1	Transform.pos=0.5,0,0
+
+> {"cmd":"snapshot"}
+snapshot	2
+
+> {"cmd":"set","id":2,"add":["Goal"],"remove":["Crate"],"fields":{"Transform.pos":[8,0,0]}}
+~	2	+Goal	-Crate	Transform.pos=8,0,0
+
+> {"cmd":"despawn","id":3}
+-	3
+
+> {"cmd":"spawn","add":["Crate"]}
++	4	Crate
+
+> {"cmd":"diff","since":1}
+~	1	Transform.pos=0.5,0,0
+~	2	+Goal	-Crate	Transform.pos=8,0,0
+-	3
++	4	Crate
+
+> {"cmd":"rollback","snapshot":1}
+~	1	Transform.pos=0,0,0
+~	2	+Crate	-Goal	Transform.pos=6,0,0
++	3	Goal,Transform
+-	4
+
+> {"cmd":"diff","since":1}
+
+> {"cmd":"rollback","snapshot":2}
+!	unknown_snapshot	snapshot 2 does not exist or was discarded
+
+> {"cmd":"simulate","frames":120,"inputs":[["MoveRight",0,120]],"watch":["Collision","Reached"]}
+55	Collision(1,2)
+
+> {"cmd":"simulate","frames":10,"inputs":[["MoveRight",0,10]],"watch":["Collision"]}
+0	Collision(1,2)
+
+> {"cmd":"simulate","frames":10,"inputs":[["MoveRight",0,10]],"watch":["Reached"]}
+
+> {"cmd":"rollback","snapshot":1}
+~	1	Transform.pos=0,0,0
+
+> {"cmd":"simulate","frames":120,"inputs":[["MoveRight",0,120]],"watch":["Collision","Reached"]}
+55	Collision(1,2)
+
+> {"cmd":"rollback","snapshot":1}
+~	1	Transform.pos=0,0,0
+
+> {"cmd":"simulate","frames":120,"inputs":[["MoveRight",0,120],["Jump",45,46]],"watch":["Reached"]}
+99	Reached(Goal)
+
+> {"cmd":"snapshot"}
+snapshot	3
+
+> {"cmd":"commit","snapshot":1}
+
+> {"cmd":"rollback","snapshot":1}
+!	unknown_snapshot	snapshot 1 does not exist or was discarded
+
+> {"cmd":"rollback","snapshot":3}
+!	unknown_snapshot	snapshot 3 does not exist or was discarded
+
+> {"cmd":"spawn","add":["Plyer"]}
+!	unknown_component	component Plyer is not in the schema
+
+> {"cmd":"set","id":1,"fields":{"Transform.position":[0,0,0]}}
+!	unknown_field	field Transform.position is not in the schema
+
+> {"cmd":"set","id":1,"fields":{"Health.current":0.5}}
+!	type_mismatch	Health.current expects int, got float
+
+> {"cmd":"set","id":1,"fields":{"Transform.pos":[1e40,0,0]}}
+!	invalid_value	Transform.pos must be finite
+
+> {"cmd":"set","id":1,"fields":{"Health.regen":1e40}}
+!	invalid_value	Health.regen must be finite
+
+> {"cmd":"set","id":1,"fields":{"Health.current":-1}}
+!	invalid_value	Health.current: must be 0 or more
+
+> {"cmd":"set","id":9}
+!	unknown_entity	entity 9 does not exist
+
+> {"cmd":"despawn","id":9}
+!	unknown_entity	entity 9 does not exist
+
+> {"cmd":"query","near":{"at":[0,0,0],"radius":-1}}
+!	invalid_query	near needs a finite position and a finite radius of 0 or more
+
+> {"cmd":"query","in_aabb":{"min":[1,0,0],"max":[0,1,1]}}
+!	invalid_query	in_aabb needs finite corners with min no greater than max on every axis
+
+> {"cmd":"simulate","frames":10,"inputs":[["Jump",10,11]],"watch":[]}
+!	invalid_input	input Jump [10,11) is empty or outside the 10 frame run
+
+> {"cmd":"simulate","frames":10,"inputs":[["Jump",5,5]],"watch":[]}
+!	invalid_input	input Jump [5,5) is empty or outside the 10 frame run
+
+> {"cmd":"qery"}
+!	bad_command	unknown variant `qery`, expected one of `schema`, `query`, `spawn`, `set`, `despawn`, `diff`, `snapshot`, `commit`, `rollback`, `simulate`
+
+> {"cmd":"spawn"}
++	4
+

@@ -1,0 +1,125 @@
+use std::collections::BTreeMap;
+
+use serde::Deserialize;
+
+use crate::value::{ComponentValue, EntityId, FieldPath, SnapshotId, Vec3};
+
+// `Schema` has braces because serde ignores `deny_unknown_fields` on unit variants.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "cmd", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Command {
+    Schema {},
+    Query(Query),
+    /// Creates an entity. Components named by `fields` need not be repeated in `add`.
+    Spawn {
+        #[serde(default)]
+        add: Vec<String>,
+        #[serde(default)]
+        fields: BTreeMap<FieldPath, ComponentValue>,
+    },
+    Set {
+        id: EntityId,
+        #[serde(default)]
+        add: Vec<String>,
+        #[serde(default)]
+        remove: Vec<String>,
+        #[serde(default)]
+        fields: BTreeMap<FieldPath, ComponentValue>,
+    },
+    Despawn {
+        id: EntityId,
+    },
+    /// Reports what changed between a snapshot and now.
+    Diff {
+        since: SnapshotId,
+    },
+    Snapshot {},
+    Commit {
+        snapshot: SnapshotId,
+    },
+    Rollback {
+        snapshot: SnapshotId,
+    },
+    Simulate(Simulation),
+}
+
+/// Matches entities that have every selected field and pass every filter. The spatial filters test
+/// `Transform.pos`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Query {
+    #[serde(default)]
+    pub select: Vec<FieldPath>,
+    #[serde(default)]
+    pub with: Vec<String>,
+    #[serde(default)]
+    pub without: Vec<String>,
+    pub near: Option<Near>,
+    pub in_aabb: Option<Aabb>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Near {
+    pub at: Vec3,
+    pub radius: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Aabb {
+    pub min: Vec3,
+    pub max: Vec3,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Simulation {
+    pub frames: u32,
+    #[serde(default)]
+    pub seed: u64,
+    #[serde(default)]
+    pub inputs: Vec<InputSpan>,
+    /// Names of the events to report. Required, so that nobody mistakes an unwatched run for an
+    /// uneventful one. An unknown name matches nothing: scripts invent signal names as they run.
+    pub watch: Vec<String>,
+}
+
+/// Holds an action from frame `from` up to, but not including, frame `until`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(from = "(String, u32, u32)")]
+pub struct InputSpan {
+    pub action: String,
+    pub from: u32,
+    pub until: u32,
+}
+
+impl From<(String, u32, u32)> for InputSpan {
+    fn from((action, from, until): (String, u32, u32)) -> Self {
+        Self {
+            action,
+            from,
+            until,
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct ParseError(String);
+
+impl Command {
+    pub fn parse(line: &str) -> Result<Self, ParseError> {
+        serde_json::from_str(line).map_err(|error| {
+            // Every command is a single line, so serde_json's " at line 1 column N" suffix wastes
+            // tokens. The column only helps when the JSON itself is malformed.
+            let text = error.to_string();
+            let message = text.split(" at line ").next().unwrap_or(&text);
+            ParseError(if error.is_data() {
+                message.to_owned()
+            } else {
+                format!("{message} at column {}", error.column())
+            })
+        })
+    }
+}

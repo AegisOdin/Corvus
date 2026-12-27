@@ -1,0 +1,12 @@
+{"cmd":"schema"}
+{"cmd":"query","select":["Transform.pos"],"with":["Player"],"without":["Dead"]}
+{"cmd":"query","near":{"at":[0,1.5,0],"radius":5},"in_aabb":{"min":[-1,0,-1],"max":[1,2,1]}}
+{"cmd":"spawn","add":["Player"],"fields":{"Transform.pos":[0,1,0],"Health.current":3,"Health.regen":0.5,"Health.immune":false,"Label.text":"Hero"}}
+{"cmd":"set","id":7,"add":["Goal"],"remove":["Crate"],"fields":{"Transform.pos":[4,0.5,0]}}
+{"cmd":"despawn","id":7}
+{"cmd":"diff","since":1}
+{"cmd":"snapshot"}
+{"cmd":"commit","snapshot":1}
+{"cmd":"rollback","snapshot":1}
+{"cmd":"simulate","frames":180,"watch":[]}
+{"cmd":"simulate","frames":180,"seed":42,"inputs":[["MoveRight",0,180],["Jump",40,41]],"watch":["Collision","Reached"]}

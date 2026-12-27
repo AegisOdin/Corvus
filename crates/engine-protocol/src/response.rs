@@ -1,0 +1,169 @@
+use std::fmt;
+
+use crate::value::{ComponentValue, Components, EntityId, FieldPath, SnapshotId, write_escaped};
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Response {
+    /// Every registered component with its default values. Only the types are printed.
+    Schema(Components),
+    Rows {
+        select: Vec<FieldPath>,
+        rows: Vec<Row>,
+    },
+    Diff(Vec<Change>),
+    Trace(Vec<TraceEvent>),
+    Snapshot(SnapshotId),
+    Error {
+        code: &'static str,
+        message: String,
+    },
+}
+
+/// One query result, with values in the order of the query's `select`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Row {
+    pub id: EntityId,
+    pub values: Vec<ComponentValue>,
+}
+
+/// New entities and components are listed by name only. Their values are one `query` away, and
+/// whoever created them usually knows them already.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Change {
+    Spawned {
+        id: EntityId,
+        components: Vec<String>,
+    },
+    Modified {
+        id: EntityId,
+        added: Vec<String>,
+        removed: Vec<String>,
+        fields: Vec<(FieldPath, ComponentValue)>,
+    },
+    Despawned {
+        id: EntityId,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TraceEvent {
+    pub frame: u32,
+    pub event: Event,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Event {
+    /// Two solid bodies started touching.
+    Collision(EntityId, EntityId),
+    /// A body, second, entered a sensor, first.
+    Trigger(EntityId, EntityId),
+    /// Raised by gameplay code, such as `Reached(Goal)`.
+    Signal { name: String, argument: String },
+}
+
+impl Event {
+    /// The name that `watch` matches against.
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Collision(..) => "Collision",
+            Self::Trigger(..) => "Trigger",
+            Self::Signal { name, .. } => name,
+        }
+    }
+}
+
+impl fmt::Display for Response {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Schema(components) => {
+                for (component, fields) in components {
+                    f.write_str(component)?;
+                    for (field, default) in fields {
+                        write!(f, "\t{field}:{}", default.kind())?;
+                    }
+                    writeln!(f)?;
+                }
+            }
+            Self::Rows { select, rows } => {
+                f.write_str("id")?;
+                for path in select {
+                    write!(f, "\t{path}")?;
+                }
+                writeln!(f)?;
+                for row in rows {
+                    row.id.fmt(f)?;
+                    for value in &row.values {
+                        write!(f, "\t{value}")?;
+                    }
+                    writeln!(f)?;
+                }
+            }
+            Self::Diff(changes) => {
+                for change in changes {
+                    writeln!(f, "{change}")?;
+                }
+            }
+            Self::Trace(events) => {
+                for TraceEvent { frame, event } in events {
+                    writeln!(f, "{frame}\t{event}")?;
+                }
+            }
+            Self::Snapshot(id) => writeln!(f, "snapshot\t{id}")?,
+            Self::Error { code, message } => {
+                write!(f, "!\t{code}\t")?;
+                write_escaped(f, message)?;
+                writeln!(f)?;
+            }
+        }
+        writeln!(f)
+    }
+}
+
+impl fmt::Display for Change {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Spawned { id, components } => {
+                write!(f, "+\t{id}")?;
+                if !components.is_empty() {
+                    write!(f, "\t{}", components.join(","))?;
+                }
+                Ok(())
+            }
+            Self::Modified {
+                id,
+                added,
+                removed,
+                fields,
+            } => {
+                write!(f, "~\t{id}")?;
+                for component in added {
+                    write!(f, "\t+{component}")?;
+                }
+                for component in removed {
+                    write!(f, "\t-{component}")?;
+                }
+                for (path, value) in fields {
+                    write!(f, "\t{path}={value}")?;
+                }
+                Ok(())
+            }
+            Self::Despawned { id } => write!(f, "-\t{id}"),
+        }
+    }
+}
+
+impl fmt::Display for Event {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Collision(a, b) | Self::Trigger(a, b) => {
+                write!(f, "{}({a},{b})", self.name())
+            }
+            Self::Signal { name, argument } => {
+                write_escaped(f, name)?;
+                f.write_str("(")?;
+                write_escaped(f, argument)?;
+                f.write_str(")")
+            }
+        }
+    }
+}

@@ -38,5 +38,10 @@ cargo test --workspace
 - Simulations repeat bit for bit on one platform, but the same avian3d run differs between Windows
   and Linux even with `enhanced-determinism`. Compare two runs in one test; never commit golden
   positions.
+- Golden files are the protocol's specification. When output changes, read the new output before you
+  update a golden file, and say in the change why the contract moved.
+- `diff` skips values that print the same, so an empty diff does not prove two worlds are equal.
+  Compare `WorldState` values for that.
+- serde ignores `deny_unknown_fields` on unit variants. A command without fields is `Name {}`.
 - `allow-unwrap-in-tests` covers `#[test]` functions and `#[cfg(test)]` modules only. Files in
   `tests/` that have helper functions need `#![allow(clippy::unwrap_used)]`.

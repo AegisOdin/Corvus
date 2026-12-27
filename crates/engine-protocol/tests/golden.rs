@@ -1,0 +1,232 @@
+//! The files in `golden` are the protocol's specification. Changing one changes the contract with
+//! every existing agent.
+
+use std::collections::BTreeMap;
+
+use engine_protocol::{
+    Aabb, Change, Command, ComponentValue, Components, EntityId, Event, FieldPath, InputSpan, Near,
+    Query, Response, Row, Simulation, SnapshotId, TraceEvent, Vec3,
+};
+
+fn path(component: &str, field: &str) -> FieldPath {
+    FieldPath {
+        component: component.into(),
+        field: field.into(),
+    }
+}
+
+fn vec3(x: f32, y: f32, z: f32) -> ComponentValue {
+    ComponentValue::Vec3(Vec3 { x, y, z })
+}
+
+fn span(action: &str, from: u32, until: u32) -> InputSpan {
+    InputSpan {
+        action: action.into(),
+        from,
+        until,
+    }
+}
+
+#[test]
+fn commands_parse() {
+    let expected = [
+        Command::Schema {},
+        Command::Query(Query {
+            select: vec![path("Transform", "pos")],
+            with: vec!["Player".into()],
+            without: vec!["Dead".into()],
+            near: None,
+            in_aabb: None,
+        }),
+        Command::Query(Query {
+            select: vec![],
+            with: vec![],
+            without: vec![],
+            near: Some(Near {
+                at: Vec3::from([0.0, 1.5, 0.0]),
+                radius: 5.0,
+            }),
+            in_aabb: Some(Aabb {
+                min: Vec3::from([-1.0, 0.0, -1.0]),
+                max: Vec3::from([1.0, 2.0, 1.0]),
+            }),
+        }),
+        Command::Spawn {
+            add: vec!["Player".into()],
+            fields: BTreeMap::from([
+                (path("Transform", "pos"), vec3(0.0, 1.0, 0.0)),
+                (path("Health", "current"), ComponentValue::Int(3)),
+                (path("Health", "regen"), ComponentValue::Float(0.5)),
+                (path("Health", "immune"), ComponentValue::Bool(false)),
+                (path("Label", "text"), ComponentValue::Text("Hero".into())),
+            ]),
+        },
+        Command::Set {
+            id: EntityId(7),
+            add: vec!["Goal".into()],
+            remove: vec!["Crate".into()],
+            fields: BTreeMap::from([(path("Transform", "pos"), vec3(4.0, 0.5, 0.0))]),
+        },
+        Command::Despawn { id: EntityId(7) },
+        Command::Diff {
+            since: SnapshotId(1),
+        },
+        Command::Snapshot {},
+        Command::Commit {
+            snapshot: SnapshotId(1),
+        },
+        Command::Rollback {
+            snapshot: SnapshotId(1),
+        },
+        Command::Simulate(Simulation {
+            frames: 180,
+            seed: 0,
+            inputs: vec![],
+            watch: vec![],
+        }),
+        Command::Simulate(Simulation {
+            frames: 180,
+            seed: 42,
+            inputs: vec![span("MoveRight", 0, 180), span("Jump", 40, 41)],
+            watch: vec!["Collision".into(), "Reached".into()],
+        }),
+    ];
+    let parsed: Vec<_> = include_str!("golden/commands.jsonl")
+        .lines()
+        .map(|line| Command::parse(line).unwrap())
+        .collect();
+    assert_eq!(parsed, expected);
+}
+
+#[test]
+fn malformed_commands_explain_themselves() {
+    let messages: String = include_str!("golden/rejected.jsonl")
+        .lines()
+        .map(|line| format!("{}\n", Command::parse(line).unwrap_err()))
+        .collect();
+    assert_eq!(messages, include_str!("golden/rejected.txt"));
+}
+
+#[test]
+fn schema_lists_components_and_field_types() {
+    let schema = Components::from([
+        ("Goal".into(), BTreeMap::new()),
+        (
+            "Health".into(),
+            BTreeMap::from([
+                ("current".into(), ComponentValue::Int(3)),
+                ("immune".into(), ComponentValue::Bool(false)),
+                ("regen".into(), ComponentValue::Float(0.0)),
+            ]),
+        ),
+        (
+            "Label".into(),
+            BTreeMap::from([("text".into(), ComponentValue::Text(String::new()))]),
+        ),
+        (
+            "Transform".into(),
+            BTreeMap::from([("pos".into(), vec3(0.0, 0.0, 0.0))]),
+        ),
+    ]);
+    assert_eq!(
+        Response::Schema(schema).to_string(),
+        include_str!("golden/schema.tsv")
+    );
+}
+
+#[test]
+fn rows_print_every_value_in_its_shortest_form() {
+    let rows = [
+        (1, vec3(0.0, 1.0, 0.0), ComponentValue::Float(0.5)),
+        (2, vec3(-0.001, 2.999, 12.345), ComponentValue::Float(100.0)),
+        (
+            3,
+            vec3(f32::NAN, f32::INFINITY, -7.25),
+            ComponentValue::Int(-4),
+        ),
+        (4, vec3(10.0, 0.1, 0.0), ComponentValue::Bool(true)),
+        (
+            5,
+            vec3(0.0, 0.0, 0.0),
+            ComponentValue::Text("tab\there, line\nbreak, back\\slash".into()),
+        ),
+    ];
+    let response = Response::Rows {
+        select: vec![path("Transform", "pos"), path("Sample", "value")],
+        rows: rows
+            .map(|(id, pos, value)| Row {
+                id: EntityId(id),
+                values: vec![pos, value],
+            })
+            .into(),
+    };
+    assert_eq!(response.to_string(), include_str!("golden/rows.tsv"));
+}
+
+#[test]
+fn rows_keep_the_header_when_nothing_matches() {
+    let response = Response::Rows {
+        select: vec![path("Transform", "pos")],
+        rows: vec![],
+    };
+    assert_eq!(response.to_string(), include_str!("golden/rows_empty.tsv"));
+}
+
+#[test]
+fn diff_marks_created_modified_and_removed_entities() {
+    let response = Response::Diff(vec![
+        Change::Spawned {
+            id: EntityId(3),
+            components: vec!["Player".into(), "Transform".into()],
+        },
+        Change::Modified {
+            id: EntityId(7),
+            added: vec!["Goal".into()],
+            removed: vec!["Crate".into()],
+            fields: vec![
+                (path("Health", "current"), ComponentValue::Int(2)),
+                (path("Transform", "pos"), vec3(4.0, 0.5, 0.0)),
+            ],
+        },
+        Change::Despawned { id: EntityId(9) },
+    ]);
+    assert_eq!(response.to_string(), include_str!("golden/diff.tsv"));
+}
+
+#[test]
+fn trace_prints_one_event_per_line() {
+    let events = [
+        (12, Event::Collision(EntityId(1), EntityId(2))),
+        (48, Event::Trigger(EntityId(5), EntityId(1))),
+        (
+            48,
+            Event::Signal {
+                name: "Reached".into(),
+                argument: "Goal".into(),
+            },
+        ),
+    ];
+    let response = Response::Trace(
+        events
+            .map(|(frame, event)| TraceEvent { frame, event })
+            .into(),
+    );
+    assert_eq!(response.to_string(), include_str!("golden/trace.tsv"));
+}
+
+#[test]
+fn snapshot_error_and_empty_responses() {
+    let error = Response::Error {
+        code: "unknown_entity",
+        message: "entity 9 does not exist".into(),
+    };
+    assert_eq!(
+        Response::Snapshot(SnapshotId(1)).to_string(),
+        "snapshot\t1\n\n"
+    );
+    assert_eq!(
+        error.to_string(),
+        "!\tunknown_entity\tentity 9 does not exist\n\n"
+    );
+    assert_eq!(Response::Diff(vec![]).to_string(), "\n");
+}

@@ -1,0 +1,7 @@
+id	Transform.pos	Sample.value
+1	0,1,0	0.5
+2	0,3,12.35	100
+3	NaN,inf,-7.25	-4
+4	10,0.1,0	true
+5	0,0,0	tab\there, line\nbreak, back\\slash
+
