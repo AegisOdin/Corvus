@@ -41,8 +41,8 @@ flowchart TD
 ## Quick start
 
 You need [rustup](https://rustup.rs), which installs the pinned toolchain, and a C++ compiler for
-Luau (Visual Studio Build Tools on Windows, `g++` or `clang` elsewhere). From a clone, load the example
-level:
+Luau (Visual Studio Build Tools on Windows, `g++` or `clang` elsewhere). Only [`capture`](#pictures)
+needs a GPU. From a clone, load the example level:
 
 ```sh
 cat examples/platformer.jsonl | cargo run --release -p engine-cli
@@ -200,6 +200,31 @@ previous scene whole.
 
 Snapshots survive a `load`, so a `rollback` brings back the previous entities and defined components. It
 never changes the choice of scripts, so select the previous ones again with `scripts`.
+
+## Pictures
+
+`capture` draws the level to a PNG file, as a camera at `from` that looks towards `at` sees it:
+
+```json
+{"cmd":"capture","path":"shot.png","from":[6,6,18],"at":[6,1,0]}
+{"cmd":"capture","path":"plan.png","from":[6,20,0],"at":[6,0,0],"ortho":12,"size":[960,540]}
+```
+
+The answer is one line with the path, the width and the height. The view is in perspective, 45 degrees
+high, unless `ortho` asks for an orthographic one of that many meters. `size` is in pixels, up to 4096 a
+side, and 640 by 360 by default. The path is relative to the directory where `corvus` runs, and a file
+that is already there is replaced. A view from straight above has x to the right and -z at the top.
+
+Every entity with a `Collider` shows as its shape. Dynamic and kinematic bodies have vivid colors, the
+scenery has dull ones, and sensors are translucent. The color depends only on the id, so an entity keeps
+it from one picture to the next.
+
+The first capture of a session starts the GPU, which takes from half a second to several seconds; later
+ones take milliseconds. A software driver such as `mesa-vulkan-drivers` on Ubuntu is enough. Without any,
+`capture` answers `no_gpu` and everything else works. Captures never change a simulation.
+
+Two pictures of the same world are equal, except where bodies overlap exactly. Which of two sensors with
+the same center, or of two surfaces in the same plane, is in front can change after an edit.
 
 ## Roadmap
 

@@ -1,10 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use engine_core::{
-    Breakdown, RejectedEntity, RejectedValue, SimulationRunner, WorldBackend, WorldState,
+    Breakdown, RejectedEntity, RejectedValue, RenderError, Renderer, SimulationRunner,
+    WorldBackend, WorldState,
 };
 use engine_protocol::{
-    ComponentValue, Components, EntityId, Event, FieldPath, Hit, Query, Ray, Row, Vec3,
+    Capture, ComponentValue, Components, EntityId, Event, FieldPath, Hit, Query, Ray, Row, Vec3,
 };
 
 const JUMP_FRAMES: u32 = 30;
@@ -232,5 +233,11 @@ impl SimulationRunner for MemoryBackend {
                 argument: "Goal".into(),
             });
         Ok(events.collect())
+    }
+}
+
+impl Renderer for MemoryBackend {
+    fn draw(&mut self, _world: &WorldState, _capture: &Capture) -> Result<(), RenderError> {
+        Err(RenderError::NoGpu("this backend cannot draw".into()))
     }
 }

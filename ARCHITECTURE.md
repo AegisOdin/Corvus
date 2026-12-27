@@ -26,10 +26,12 @@ The traits live in `crates/engine-core/src/ports.rs`, with their contracts in th
 | `WorldBackend` | Store entities: schema, query, raycast, read, write, spawn, despawn, capture, restore | `engine-bevy` |
 | `SimulationRunner` | Advance one 1/60 s step with the held actions and return its events | `engine-bevy` |
 | `ScriptRuntime` | Load gameplay scripts, restart them for each run, call them around each step | `engine-scripting` |
+| `Renderer` | Draw a `WorldState` to a PNG file | `engine-bevy` |
 | `AssetStore` | Make asset files available to components | `engine-bevy` |
 
-`WorldBackend` and `SimulationRunner` have a second, tiny implementation in
-`crates/engine-core/tests/engine/memory.rs`. Read it first if you plan to write a backend.
+`WorldBackend`, `SimulationRunner` and `Renderer` have a second, tiny implementation in
+`crates/engine-core/tests/engine/memory.rs`, which can draw nothing and says so. Read it first if you plan
+to write a backend.
 `ScriptRuntime` has one for `()`, an engine without scripts. `AssetStore` has none until phase 5, so
 expect its signature to move.
 
@@ -71,7 +73,10 @@ frame loop live in `engine-core`, so a new backend inherits them. Scripts reach 
 - **Snapshots nest.** `rollback` keeps its snapshot and discards later ones. `commit` discards its
   snapshot and later ones. Snapshot ids are never reused. A snapshot holds the world and the defined
   components, but not the choice of scripts, because loading those can fail and a rollback must not.
-- **Rendering is optional.** Queries, transactions and simulation work without a GPU.
+- **Rendering is optional.** Queries, transactions and simulation work without a GPU. Nothing looks for
+  one before the first `capture`.
+- **Rendering cannot reach the simulation.** `Renderer` gets a copy of the world. `engine-bevy` draws it
+  in a second `App`, kept from one capture to the next, and the `App` that simulates has no render plugin.
 
 ## Why Luau
 
@@ -82,7 +87,7 @@ scripts. The price is a C++ compiler at build time.
 ## Writing another backend
 
 1. Create `crates/engine-<name>`, depending on `engine-core` and `engine-protocol`.
-2. Implement `WorldBackend`, `SimulationRunner` and `AssetStore`.
+2. Implement `WorldBackend`, `SimulationRunner`, `Renderer` and `AssetStore`.
 3. Run the determinism, rollback and end-to-end tests against it. Tests of backend behavior go
    through the ports so that a new adapter can reuse them.
 4. Construct the new adapter in `engine-cli`.

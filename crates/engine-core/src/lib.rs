@@ -10,8 +10,8 @@ mod world;
 pub use engine::Engine;
 pub use error::EngineError;
 pub use ports::{
-    AssetError, AssetStore, Breakdown, Frame, RejectedEntity, RejectedValue, ScriptError,
-    ScriptRuntime, SimulationRunner, WorldBackend,
+    AssetError, AssetStore, Breakdown, Frame, RejectedEntity, RejectedValue, RenderError, Renderer,
+    ScriptError, ScriptRuntime, SimulationRunner, WorldBackend,
 };
 pub use state::{WorldState, diff};
 pub use world::World;

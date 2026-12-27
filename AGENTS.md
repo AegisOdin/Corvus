@@ -36,6 +36,14 @@ A claim about speed needs `cargo bench --bench speed` before and after. See `CON
 
 - Keep `default-features = false` on `bevy` and `avian3d`. The avian3d defaults enable the renderer
   and parallel solving.
+- `bevy_pbr` is the only bevy feature that pictures need. Others add shaders, and the first capture
+  waits for all of them. Never add `multi_threaded`: it would reach the simulation too.
+- Render plugins belong in the `App` of `render.rs`, never in the one that simulates.
+- bevy panics when it finds no GPU, so `render.rs` looks for one first. To test without a GPU, run
+  `corvus` with `WGPU_BACKEND=gl`, which is not compiled in.
+- Turning off bevy's GPU preprocessing by halves, such as with `use_gpu_instance_buffer_builder: false`,
+  makes opaque bodies vanish without an error. Look at a picture after you touch the render setup.
+- Pixels differ between GPUs. Tests compare pixels of one run, never with a committed picture.
 - Simulations repeat bit for bit within one build. The same avian3d run differs between Windows and
   Linux, and between debug and release, even with `enhanced-determinism`. Compare two runs in one
   test; never commit golden positions.

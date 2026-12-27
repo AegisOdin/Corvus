@@ -1,6 +1,9 @@
 use engine_protocol::{EntityId, FieldPath, InputSpan, ParseError, SnapshotId};
 
-use crate::ports::{Breakdown, RejectedEntity, RejectedValue, ScriptError};
+use crate::{
+    engine::LARGEST_CAPTURE,
+    ports::{Breakdown, RejectedEntity, RejectedValue, RenderError, ScriptError},
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
@@ -52,6 +55,13 @@ pub enum EngineError {
     InvalidRay,
     #[error("input {} [{},{}) is empty or outside the {frames} frame run", .span.action, .span.from, .span.until)]
     InvalidInput { span: InputSpan, frames: u32 },
+    #[error(
+        "capture needs finite points, an at other than from, an ortho above 0 and a size from 1 to \
+         {LARGEST_CAPTURE} pixels"
+    )]
+    InvalidView,
+    #[error(transparent)]
+    Render(#[from] RenderError),
 }
 
 impl EngineError {
@@ -80,6 +90,10 @@ impl EngineError {
             Self::SceneSyntax(_) | Self::SceneLine { .. } | Self::SceneFile { .. } => "scene_error",
             Self::InvalidNear | Self::InvalidAabb | Self::InvalidRay => "invalid_query",
             Self::InvalidInput { .. } => "invalid_input",
+            Self::InvalidView => "invalid_view",
+            Self::Render(RenderError::NoGpu(_)) => "no_gpu",
+            Self::Render(RenderError::Failed(_)) => "render_error",
+            Self::Render(RenderError::Unwritable { .. }) => "write_error",
         }
     }
 }

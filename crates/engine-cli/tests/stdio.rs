@@ -10,7 +10,12 @@ use std::{
 
 /// Sends the commands and returns one response per command, without the blank line that ends it.
 fn talk(commands: &[&str]) -> Vec<String> {
+    talk_with(&[], commands)
+}
+
+fn talk_with(variables: &[(&str, &str)], commands: &[&str]) -> Vec<String> {
     let mut corvus = Command::new(env!("CARGO_BIN_EXE_corvus"))
+        .envs(variables.iter().copied())
         .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -120,4 +125,50 @@ fn errors_and_blank_lines_do_not_end_the_session() {
         responses,
         ["!\tbad_command\texpected ident at column 2\n", "+\t1\n"]
     );
+}
+
+#[test]
+fn a_capture_answers_in_one_line() {
+    let path = concat!(env!("CARGO_TARGET_TMPDIR"), "/level.png").replace('\\', "/");
+    let capture = format!(
+        r#"{{"cmd":"capture","path":"{path}","from":[6,6,18],"at":[6,1,0],"size":[64,36]}}"#
+    );
+    let level = include_str!("../../../examples/platformer.jsonl").lines();
+    let responses = talk(&level.chain([&*capture, &*capture]).collect::<Vec<_>>());
+    for response in &responses[responses.len() - 2..] {
+        assert!(
+            *response == format!("capture\t{path}\t64\t36\n")
+                || response.starts_with("!\tno_gpu\tcapture needs a GPU: "),
+            "{response}"
+        );
+    }
+}
+
+#[test]
+fn everything_but_capture_works_without_a_gpu() {
+    // The binary is built without OpenGL, so this leaves nothing to draw with on any machine.
+    let no_gpu = [("WGPU_BACKEND", "gl")];
+    let mut commands: Vec<_> = include_str!("../../../examples/platformer.jsonl")
+        .lines()
+        .collect();
+    commands.extend([
+        r#"{"cmd":"snapshot"}"#,
+        r#"{"cmd":"capture","path":"never.png","from":[6,6,18],"at":[6,1,0]}"#,
+        r#"{"cmd":"simulate","frames":240,"inputs":[["MoveRight",0,240],["Jump",45,46]],"watch":["Reached"]}"#,
+        r#"{"cmd":"capture","path":"never.png","from":[6,6,18],"at":[6,1,0]}"#,
+        r#"{"cmd":"rollback","snapshot":1}"#,
+        r#"{"cmd":"query","select":["Transform.pos"],"with":["Player"]}"#,
+    ]);
+    let responses = talk_with(&no_gpu, &commands);
+    let [.., first, run, second, _, query] = &responses[..] else {
+        panic!("{responses:?}");
+    };
+    assert!(
+        first.starts_with("!\tno_gpu\tcapture needs a GPU: "),
+        "{first}"
+    );
+    assert_eq!(first, second);
+    assert_eq!(run, "135\tReached(Goal)\n");
+    assert_eq!(query, "id\tTransform.pos\n2\t0,0.9,0\n");
+    assert!(!std::path::Path::new("../../never.png").exists());
 }

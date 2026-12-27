@@ -164,7 +164,7 @@ snapshot	3
 !	invalid_input	input Jump [5,5) is empty or outside the 10 frame run
 
 > {"cmd":"qery"}
-!	bad_command	unknown variant `qery`, expected one of `schema`, `query`, `raycast`, `define`, `spawn`, `set`, `despawn`, `diff`, `snapshot`, `commit`, `rollback`, `scripts`, `save`, `load`, `simulate`
+!	bad_command	unknown variant `qery`, expected one of `schema`, `query`, `raycast`, `define`, `spawn`, `set`, `despawn`, `diff`, `snapshot`, `commit`, `rollback`, `scripts`, `save`, `load`, `simulate`, `capture`
 
 > {"cmd":"spawn"}
 +	4
@@ -240,4 +240,22 @@ id
 2
 3
 4
+
+> {"cmd":"capture","path":"shot.png","from":[0,8,20],"at":[0,1,0]}
+!	no_gpu	capture needs a GPU: this backend cannot draw
+
+> {"cmd":"capture","path":"shot.png","from":[0,8,20],"at":[0,8,20]}
+!	invalid_view	capture needs finite points, an at other than from, an ortho above 0 and a size from 1 to 4096 pixels
+
+> {"cmd":"capture","path":"shot.png","from":[0,8,20],"at":[1e40,1,0]}
+!	invalid_view	capture needs finite points, an at other than from, an ortho above 0 and a size from 1 to 4096 pixels
+
+> {"cmd":"capture","path":"shot.png","from":[0,8,20],"at":[0,1,0],"ortho":0}
+!	invalid_view	capture needs finite points, an at other than from, an ortho above 0 and a size from 1 to 4096 pixels
+
+> {"cmd":"capture","path":"shot.png","from":[0,8,20],"at":[0,1,0],"size":[640,0]}
+!	invalid_view	capture needs finite points, an at other than from, an ortho above 0 and a size from 1 to 4096 pixels
+
+> {"cmd":"capture","path":"shot.png","from":[0,8,20],"at":[0,1,0],"size":[4097,360]}
+!	invalid_view	capture needs finite points, an at other than from, an ortho above 0 and a size from 1 to 4096 pixels
 
