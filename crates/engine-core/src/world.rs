@@ -6,6 +6,10 @@ use engine_protocol::{
 
 use crate::{error::EngineError, ports::WorldBackend};
 
+/// All ids stay below it, so the next id can reach it but not pass it. Scripts see ids as doubles,
+/// which cannot tell larger integers apart.
+pub(crate) const ID_LIMIT: EntityId = EntityId(1 << 53);
+
 /// Checked access to the entities. Commands and scripts both go through it, so they obey the same
 /// rules and get the same errors.
 pub struct World<'a> {
@@ -77,6 +81,9 @@ impl<'a> World<'a> {
     }
 
     pub fn spawn(&mut self, spawn: &Spawn) -> Result<EntityId, EngineError> {
+        if self.backend.next_id() >= ID_LIMIT {
+            return Err(EngineError::OutOfIds);
+        }
         let mut components = Components::new();
         apply(self.schema, &mut components, &spawn.add, &spawn.fields)?;
         Ok(self.backend.spawn(&components)?)
