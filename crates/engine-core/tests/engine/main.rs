@@ -17,7 +17,7 @@ const LEVEL: [&str; 3] = [
 ];
 
 /// Runs the lines that start with `> ` and returns the transcript they really produce.
-fn replay(engine: &mut Engine<MemoryBackend>, transcript: &str) -> String {
+fn replay(engine: &mut Engine<MemoryBackend, ()>, transcript: &str) -> String {
     transcript
         .lines()
         .filter_map(|line| line.strip_prefix("> "))
@@ -28,14 +28,14 @@ fn replay(engine: &mut Engine<MemoryBackend>, transcript: &str) -> String {
 #[test]
 fn session_matches_the_golden_transcript() {
     let golden = include_str!("../golden/session.txt");
-    let mut engine = Engine::new(MemoryBackend::new());
+    let mut engine = Engine::new(MemoryBackend::new(), ());
     let actual = replay(&mut engine, golden);
     assert!(actual == golden, "the session now produces:\n{actual}");
 }
 
 #[test]
 fn rollback_restores_the_exact_world() {
-    let mut engine = Engine::new(MemoryBackend::new());
+    let mut engine = Engine::new(MemoryBackend::new(), ());
     for command in LEVEL {
         engine.respond(command);
     }

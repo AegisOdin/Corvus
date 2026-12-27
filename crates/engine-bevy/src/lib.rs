@@ -7,10 +7,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use avian3d::prelude::{Collider, Sensor};
 use bevy::prelude::{App, Entity, EntityRef, Transform};
-use engine_core::{RejectedValue, SimulationRunner, WorldBackend, WorldState};
-use engine_protocol::{Components, EntityId, Event, Hit, Query, Ray, Row};
+use engine_core::{Breakdown, RejectedValue, SimulationRunner, WorldBackend, WorldState};
+use engine_protocol::{
+    ComponentValue, Components, EntityId, Event, FieldPath, Hit, Query, Ray, Row,
+};
 
-use components::{neutral, vector};
+use components::{Gameplay, neutral, vector};
 
 pub struct BevyBackend {
     schema: Components,
@@ -54,6 +56,12 @@ impl BevyBackend {
                 });
                 (name.clone(), values.collect())
             })
+            .chain(
+                entity
+                    .get::<Gameplay>()
+                    .into_iter()
+                    .flat_map(|it| it.0.clone()),
+            )
             .collect()
     }
 }
@@ -122,18 +130,30 @@ impl WorldBackend for BevyBackend {
         Some(self.components(self.entity(id)?))
     }
 
+    fn read_field(&self, id: EntityId, path: &FieldPath) -> Option<ComponentValue> {
+        components::field(self.entity(id)?, &path.component, &path.field)
+    }
+
     fn spawn(&mut self, components: &Components) -> Result<EntityId, RejectedValue> {
-        components::check_bounds(components)?;
+        components::check_bounds(&self.schema, &Components::new(), components)?;
         let id = self.next_id;
-        let entity = components::spawn(self.app.world_mut(), id, components)?;
+        let entity = components::spawn(self.app.world_mut(), &self.schema, id, components)?;
         self.entities.insert(id, entity);
         self.next_id = EntityId(id.0 + 1);
         Ok(id)
     }
 
     fn write(&mut self, id: EntityId, components: &Components) -> Result<(), RejectedValue> {
-        components::check_bounds(components)?;
-        let entity = components::spawn(self.app.world_mut(), id, components)?;
+        let before = self.read(id).unwrap_or_default();
+        components::check_bounds(&self.schema, &before, components)?;
+        let world = self.app.world_mut();
+        if let Some(&entity) = self.entities.get(&id)
+            && let Ok(mut entity) = world.get_entity_mut(entity)
+            && components::update(&mut entity, &self.schema, &before, components)
+        {
+            return Ok(());
+        }
+        let entity = components::spawn(world, &self.schema, id, components)?;
         if let Some(previous) = self.entities.insert(id, entity) {
             self.app.world_mut().despawn(previous);
         }
@@ -162,7 +182,8 @@ impl WorldBackend for BevyBackend {
         let mut app = simulation::app();
         let mut entities = BTreeMap::new();
         for (&id, components) in &state.entities {
-            entities.insert(id, components::spawn(app.world_mut(), id, components)?);
+            let entity = components::spawn(app.world_mut(), &self.schema, id, components)?;
+            entities.insert(id, entity);
         }
         self.app = app;
         self.entities = entities;
@@ -172,12 +193,11 @@ impl WorldBackend for BevyBackend {
 }
 
 impl SimulationRunner for BevyBackend {
-    // Physics draws no random numbers, so the seed has nothing to do here.
-    fn begin(&mut self, _seed: u64) -> Result<(), RejectedValue> {
+    fn begin(&mut self) -> Result<(), RejectedValue> {
         self.restore(&self.capture())
     }
 
-    fn step(&mut self, held: &BTreeSet<&str>) -> Vec<Event> {
+    fn step(&mut self, held: &BTreeSet<&str>) -> Result<Vec<Event>, Breakdown> {
         simulation::step(&mut self.app, held)
     }
 }

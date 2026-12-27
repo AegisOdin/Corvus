@@ -1,84 +1,182 @@
 use std::collections::BTreeMap;
 
-use engine_protocol::{Change, ComponentValue, Components, EntityId, FieldPath};
+use engine_protocol::{
+    ComponentValue, Components, EntityId, FieldPath, Hit, Query, Ray, Row, Spawn, Vec3,
+};
 
-/// Everything that defines a world between two steps. Snapshots are values of this type.
-#[derive(Debug, Clone, PartialEq)]
-pub struct WorldState {
-    /// Part of the state so that entities spawned after a rollback get the same ids again.
-    pub next_id: EntityId,
-    pub entities: BTreeMap<EntityId, Components>,
+use crate::{error::EngineError, ports::WorldBackend};
+
+/// Checked access to the entities. Commands and scripts both go through it, so they obey the same
+/// rules and get the same errors.
+pub struct World<'a> {
+    backend: &'a mut dyn WorldBackend,
+    schema: &'a Components,
 }
 
-/// Lists what turned `before` into `after`, ordered by entity id.
-pub fn diff(before: &WorldState, after: &WorldState) -> Vec<Change> {
-    let mut changes = BTreeMap::new();
-    for (&id, components) in &before.entities {
-        match after.entities.get(&id) {
-            Some(now) => {
-                if let Some(change) = entity_diff(id, components, now) {
-                    changes.insert(id, change);
-                }
-            }
-            None => {
-                changes.insert(id, Change::Despawned { id });
+impl<'a> World<'a> {
+    pub(crate) fn new(backend: &'a mut dyn WorldBackend, schema: &'a Components) -> Self {
+        Self { backend, schema }
+    }
+
+    /// Returns matches ordered by id.
+    pub fn query(&self, query: &Query) -> Result<Vec<Row>, EngineError> {
+        for path in &query.select {
+            known_field(self.schema, path)?;
+        }
+        for name in query.with.iter().chain(&query.without) {
+            known_component(self.schema, name)?;
+        }
+        if let Some(near) = query.near
+            && !(near.at.is_finite() && near.radius.is_finite() && near.radius >= 0.0)
+        {
+            return Err(EngineError::InvalidNear);
+        }
+        if let Some(aabb) = query.in_aabb {
+            let (min, max) = (aabb.min, aabb.max);
+            let ordered = min.x <= max.x && min.y <= max.y && min.z <= max.z;
+            if !(min.is_finite() && max.is_finite() && ordered) {
+                return Err(EngineError::InvalidAabb);
             }
         }
+        let mut rows = self.backend.query(query);
+        rows.sort_unstable_by_key(|row| row.id);
+        Ok(rows)
     }
-    for (&id, components) in &after.entities {
-        if !before.entities.contains_key(&id) {
-            changes.insert(id, spawned(id, components));
+
+    pub fn raycast(&self, ray: &Ray) -> Result<Option<Hit>, EngineError> {
+        let Vec3 { x, y, z } = ray.dir;
+        // `is_normal` also rejects lengths that would overflow or vanish when normalized.
+        let valid = ray.from.is_finite()
+            && (x * x + y * y + z * z).is_normal()
+            && ray.max.is_none_or(|max| max.is_finite() && max >= 0.0);
+        if !valid {
+            return Err(EngineError::InvalidRay);
         }
+        Ok(self.backend.raycast(ray))
     }
-    changes.into_values().collect()
+
+    pub fn read(&self, id: EntityId) -> Result<Components, EngineError> {
+        self.backend.read(id).ok_or(EngineError::UnknownEntity(id))
+    }
+
+    /// Returns nothing if the entity or its component does not exist.
+    pub fn get(
+        &self,
+        id: EntityId,
+        path: &FieldPath,
+    ) -> Result<Option<ComponentValue>, EngineError> {
+        known_field(self.schema, path)?;
+        Ok(self.backend.read_field(id, path))
+    }
+
+    /// False if the entity does not exist.
+    pub fn has(&self, id: EntityId, component: &str) -> Result<bool, EngineError> {
+        known_component(self.schema, component)?;
+        let components = self.backend.read(id);
+        Ok(components.is_some_and(|it| it.contains_key(component)))
+    }
+
+    pub fn spawn(&mut self, spawn: &Spawn) -> Result<EntityId, EngineError> {
+        let mut components = Components::new();
+        apply(self.schema, &mut components, &spawn.add, &spawn.fields)?;
+        Ok(self.backend.spawn(&components)?)
+    }
+
+    pub fn set(
+        &mut self,
+        id: EntityId,
+        add: &[String],
+        remove: &[String],
+        fields: &BTreeMap<FieldPath, ComponentValue>,
+    ) -> Result<(), EngineError> {
+        let mut components = self.read(id)?;
+        apply(self.schema, &mut components, add, fields)?;
+        for name in remove {
+            known_component(self.schema, name)?;
+            components.remove(name);
+        }
+        Ok(self.backend.write(id, &components)?)
+    }
+
+    pub fn despawn(&mut self, id: EntityId) -> Result<(), EngineError> {
+        self.read(id)?;
+        self.backend.despawn(id);
+        Ok(())
+    }
 }
 
-pub(crate) fn spawned(id: EntityId, components: &Components) -> Change {
-    Change::Spawned {
-        id,
-        components: components.keys().cloned().collect(),
-    }
-}
-
-pub(crate) fn entity_diff(id: EntityId, before: &Components, after: &Components) -> Option<Change> {
-    let missing_from = |other: &Components, components: &Components| -> Vec<String> {
+/// Applies a `spawn` or `set` to `components`. Components that `fields` mentions are added if
+/// missing, and fields that nobody set take the schema's defaults.
+fn apply(
+    schema: &Components,
+    components: &mut Components,
+    add: &[String],
+    fields: &BTreeMap<FieldPath, ComponentValue>,
+) -> Result<(), EngineError> {
+    for name in add {
+        let defaults = known_component(schema, name)?;
         components
-            .keys()
-            .filter(|name| !other.contains_key(*name))
-            .cloned()
-            .collect()
-    };
-    let added = missing_from(before, after);
-    let removed = missing_from(after, before);
-    let mut fields = Vec::new();
-    for (component, now) in after {
-        let Some(then) = before.get(component) else {
-            continue;
-        };
-        for (field, value) in now {
-            if then
-                .get(field)
-                .is_none_or(|old| looks_different(old, value))
-            {
-                let path = FieldPath {
-                    component: component.clone(),
-                    field: field.clone(),
-                };
-                fields.push((path, value.clone()));
-            }
-        }
+            .entry(name.clone())
+            .or_insert_with(|| defaults.clone());
     }
-    let unchanged = added.is_empty() && removed.is_empty() && fields.is_empty();
-    (!unchanged).then_some(Change::Modified {
-        id,
-        added,
-        removed,
-        fields,
-    })
+    for (path, value) in fields {
+        let defaults = known_component(schema, &path.component)?;
+        let value = checked(path, known_field(schema, path)?, value)?;
+        components
+            .entry(path.component.clone())
+            .or_insert_with(|| defaults.clone())
+            .insert(path.field.clone(), value);
+    }
+    Ok(())
 }
 
-/// Physics leaves resting bodies jittering far below what the protocol prints. Reporting them would
-/// spend tokens on lines that repeat what the agent already knows.
-fn looks_different(old: &ComponentValue, new: &ComponentValue) -> bool {
-    old != new && old.to_string() != new.to_string()
+fn known_component<'a>(
+    schema: &'a Components,
+    name: &str,
+) -> Result<&'a BTreeMap<String, ComponentValue>, EngineError> {
+    schema
+        .get(name)
+        .ok_or_else(|| EngineError::UnknownComponent(name.to_owned()))
+}
+
+fn known_field<'a>(
+    schema: &'a Components,
+    path: &FieldPath,
+) -> Result<&'a ComponentValue, EngineError> {
+    known_component(schema, &path.component)?
+        .get(&path.field)
+        .ok_or_else(|| EngineError::UnknownField(path.clone()))
+}
+
+/// Returns `value` with the type of `default`. Integers widen to floats because JSON writers drop
+/// the `.0`.
+fn checked(
+    path: &FieldPath,
+    default: &ComponentValue,
+    value: &ComponentValue,
+) -> Result<ComponentValue, EngineError> {
+    let value = match (default, value) {
+        (ComponentValue::Float(_), ComponentValue::Int(int)) => ComponentValue::Float(*int as f32),
+        _ => value.clone(),
+    };
+    if value.kind() != default.kind() {
+        return Err(EngineError::TypeMismatch {
+            path: path.clone(),
+            expected: default.kind(),
+            actual: value.kind(),
+        });
+    }
+    if is_finite(&value) {
+        Ok(value)
+    } else {
+        Err(EngineError::NotFinite(path.clone()))
+    }
+}
+
+pub(crate) fn is_finite(value: &ComponentValue) -> bool {
+    match value {
+        ComponentValue::Float(float) => float.is_finite(),
+        ComponentValue::Vec3(vec3) => vec3.is_finite(),
+        _ => true,
+    }
 }

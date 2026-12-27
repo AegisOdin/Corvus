@@ -1,8 +1,10 @@
 use std::collections::BTreeSet;
 
-use engine_protocol::{Components, EntityId, Event, FieldPath, Hit, Query, Ray, Row};
+use engine_protocol::{
+    ComponentValue, Components, EntityId, Event, FieldPath, Hit, Query, Ray, Row,
+};
 
-use crate::world::WorldState;
+use crate::{state::WorldState, world::World};
 
 /// A value of the right type that the backend still cannot represent, such as a negative size.
 #[derive(Debug, thiserror::Error)]
@@ -15,8 +17,9 @@ pub struct RejectedValue {
 /// Storage for entities. Callers validate names and types against [`schema`](Self::schema) first.
 /// A method that returns an error leaves the world untouched.
 pub trait WorldBackend {
-    /// Every registered component with its default values. Must include `Transform.pos`, a vec3
-    /// in world space.
+    /// The components that the backend itself understands, with their default values. Must include
+    /// `Transform.pos`, a vec3 in world space. Any other component is gameplay data, which the
+    /// backend stores and returns as given.
     fn schema(&self) -> &Components;
 
     /// Returns matches in any order.
@@ -27,10 +30,14 @@ pub trait WorldBackend {
 
     fn read(&self, id: EntityId) -> Option<Components>;
 
+    /// One value of what [`read`](Self::read) returns. Scripts do this many times per frame.
+    fn read_field(&self, id: EntityId, path: &FieldPath) -> Option<ComponentValue>;
+
     /// Assigns the next id in sequence, so that replays name entities identically.
     fn spawn(&mut self, components: &Components) -> Result<EntityId, RejectedValue>;
 
-    /// Replaces the entity's components with `components` and whatever those require.
+    /// Replaces the entity's components with `components` and whatever those require. Scripts call
+    /// this during a run, so it must not disturb what did not change, such as ongoing contacts.
     fn write(&mut self, id: EntityId, components: &Components) -> Result<(), RejectedValue>;
 
     fn despawn(&mut self, id: EntityId);
@@ -41,35 +48,71 @@ pub trait WorldBackend {
     fn restore(&mut self, state: &WorldState) -> Result<(), RejectedValue>;
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("physics broke down at entity {0}, probably because of an extreme size, speed or position")]
+pub struct Breakdown(pub EntityId);
+
 pub trait SimulationRunner {
     /// Discards everything `capture` does not report, such as contact caches. The run that follows
-    /// may depend only on the captured state, the seed and the inputs.
-    fn begin(&mut self, seed: u64) -> Result<(), RejectedValue>;
+    /// may depend only on the captured state and the inputs.
+    fn begin(&mut self) -> Result<(), RejectedValue>;
 
     /// Advances 1/60 s with the given actions held, and returns the events in a repeatable order.
-    fn step(&mut self, held: &BTreeSet<&str>) -> Vec<Event>;
+    /// Fails if a number overflowed. The world is then only good for looking at and restoring.
+    fn step(&mut self, held: &BTreeSet<&str>) -> Result<Vec<Event>, Breakdown>;
 }
 
+/// The message says where the problem is, as `path:line: problem`.
 #[derive(Debug, thiserror::Error)]
-#[error("{script}: {message}")]
-pub struct ScriptError {
-    pub script: String,
-    pub message: String,
+#[error("{0}")]
+pub struct ScriptError(pub String);
+
+/// What scripts can see and do during one frame.
+pub struct Frame<'a> {
+    /// Starts at 0 in every run.
+    pub number: u32,
+    pub world: World<'a>,
+    pub held: &'a BTreeSet<&'a str>,
+    /// Scripts append here, so that whatever they reported before failing is not lost.
+    pub events: &'a mut Vec<Event>,
 }
 
 pub trait ScriptRuntime {
-    /// Compiles `source` and replaces the script called `name`. On error the previous version
-    /// keeps running.
-    fn load(&mut self, name: &str, source: &str) -> Result<(), ScriptError>;
+    /// Replaces the active scripts with the files at `paths`. On error the previous ones stay.
+    fn load(&mut self, paths: &[String]) -> Result<(), ScriptError>;
 
-    /// Runs every script for one frame. `events` are those of the previous step; the returned ones
-    /// join the trace.
-    fn update(
-        &mut self,
-        world: &mut dyn WorldBackend,
-        held: &BTreeSet<&str>,
-        events: &[Event],
-    ) -> Result<Vec<Event>, ScriptError>;
+    /// Starts every script afresh from the current content of its file. Edits take effect, and
+    /// nothing that a script remembered survives.
+    fn begin(&mut self, seed: u64) -> Result<(), ScriptError>;
+
+    /// Runs before the physics step.
+    fn update(&mut self, frame: Frame) -> Result<(), ScriptError>;
+
+    /// Runs after the physics step, with the contacts that started in it.
+    fn react(&mut self, frame: Frame, contacts: &[Event]) -> Result<(), ScriptError>;
+}
+
+/// An engine without scripts.
+impl ScriptRuntime for () {
+    fn load(&mut self, paths: &[String]) -> Result<(), ScriptError> {
+        if paths.is_empty() {
+            Ok(())
+        } else {
+            Err(ScriptError("this engine cannot run scripts".to_owned()))
+        }
+    }
+
+    fn begin(&mut self, _seed: u64) -> Result<(), ScriptError> {
+        Ok(())
+    }
+
+    fn update(&mut self, _frame: Frame) -> Result<(), ScriptError> {
+        Ok(())
+    }
+
+    fn react(&mut self, _frame: Frame, _contacts: &[Event]) -> Result<(), ScriptError> {
+        Ok(())
+    }
 }
 
 #[derive(Debug, thiserror::Error)]

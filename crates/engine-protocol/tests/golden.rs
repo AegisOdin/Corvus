@@ -4,8 +4,8 @@
 use std::collections::BTreeMap;
 
 use engine_protocol::{
-    Aabb, Change, Command, ComponentValue, Components, EntityId, Event, FieldPath, Hit, InputSpan,
-    Near, Query, Ray, Response, Row, Simulation, SnapshotId, TraceEvent, Vec3,
+    Aabb, Change, Command, ComponentValue, Components, EntityId, Event, Failure, FieldPath, Hit,
+    InputSpan, Near, Query, Ray, Response, Row, Simulation, SnapshotId, Spawn, TraceEvent, Vec3,
 };
 
 fn path(component: &str, field: &str) -> FieldPath {
@@ -56,7 +56,21 @@ fn commands_parse() {
             dir: Vec3::from([0.0, -1.0, 0.0]),
             max: Some(10.0),
         }),
-        Command::Spawn {
+        Command::Define {
+            component: "Goal".into(),
+            fields: BTreeMap::new(),
+        },
+        Command::Define {
+            component: "Health".into(),
+            fields: BTreeMap::from([
+                ("current".into(), ComponentValue::Int(3)),
+                ("regen".into(), ComponentValue::Float(0.5)),
+            ]),
+        },
+        Command::Scripts {
+            paths: vec!["scripts/rules.luau".into()],
+        },
+        Command::Spawn(Spawn {
             add: vec!["Player".into()],
             fields: BTreeMap::from([
                 (path("Transform", "pos"), vec3(0.0, 1.0, 0.0)),
@@ -65,7 +79,7 @@ fn commands_parse() {
                 (path("Health", "immune"), ComponentValue::Bool(false)),
                 (path("Label", "text"), ComponentValue::Text("Hero".into())),
             ]),
-        },
+        }),
         Command::Set {
             id: EntityId(7),
             add: vec!["Goal".into()],
@@ -210,12 +224,17 @@ fn trace_prints_one_event_per_line() {
                 argument: "Goal".into(),
             },
         ),
+        (60, Event::Print("two\nlines".into())),
     ];
-    let response = Response::Trace(
-        events
+    let response = Response::Trace {
+        events: events
             .map(|(frame, event)| TraceEvent { frame, event })
             .into(),
-    );
+        failure: Some(Failure {
+            code: "script_error",
+            message: "frame 60: rules.luau:3: attempt to index nil".into(),
+        }),
+    };
     assert_eq!(response.to_string(), include_str!("golden/trace.tsv"));
 }
 
@@ -232,10 +251,10 @@ fn single_line_and_empty_responses() {
     );
     assert_eq!(Response::Raycast(None).to_string(), "\n");
 
-    let error = Response::Error {
+    let error = Response::Error(Failure {
         code: "unknown_entity",
         message: "entity 9 does not exist".into(),
-    };
+    });
     assert_eq!(
         Response::Snapshot(SnapshotId(1)).to_string(),
         "snapshot\t1\n\n"

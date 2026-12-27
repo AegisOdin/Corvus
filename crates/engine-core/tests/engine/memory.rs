@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use engine_core::{RejectedValue, SimulationRunner, WorldBackend, WorldState};
+use engine_core::{Breakdown, RejectedValue, SimulationRunner, WorldBackend, WorldState};
 use engine_protocol::{
     ComponentValue, Components, EntityId, Event, FieldPath, Hit, Query, Ray, Row, Vec3,
 };
@@ -132,6 +132,11 @@ impl WorldBackend for MemoryBackend {
         self.state.entities.get(&id).cloned()
     }
 
+    fn read_field(&self, id: EntityId, path: &FieldPath) -> Option<ComponentValue> {
+        let components = self.state.entities.get(&id)?;
+        components.get(&path.component)?.get(&path.field).cloned()
+    }
+
     fn spawn(&mut self, components: &Components) -> Result<EntityId, RejectedValue> {
         accept(components)?;
         let id = self.state.next_id;
@@ -161,15 +166,15 @@ impl WorldBackend for MemoryBackend {
 }
 
 impl SimulationRunner for MemoryBackend {
-    fn begin(&mut self, _seed: u64) -> Result<(), RejectedValue> {
+    fn begin(&mut self) -> Result<(), RejectedValue> {
         self.airborne = 0;
         self.touching = None;
         Ok(())
     }
 
-    fn step(&mut self, held: &BTreeSet<&str>) -> Vec<Event> {
+    fn step(&mut self, held: &BTreeSet<&str>) -> Result<Vec<Event>, Breakdown> {
         let Some(&(player, Vec3 { x, y, z })) = self.find("Player").first() else {
-            return vec![];
+            return Ok(vec![]);
         };
         self.airborne = if held.contains("Jump") && self.airborne == 0 {
             JUMP_FRAMES
@@ -177,7 +182,7 @@ impl SimulationRunner for MemoryBackend {
             self.airborne.saturating_sub(1)
         };
         if !held.contains("MoveRight") {
-            return vec![];
+            return Ok(vec![]);
         }
         let target = x + STEP;
         let blocker = self
@@ -188,22 +193,20 @@ impl SimulationRunner for MemoryBackend {
         let started = blocker.filter(|_| blocker != self.touching);
         self.touching = blocker;
         if blocker.is_some() {
-            return started
-                .map(|id| Event::Collision(player, id))
-                .into_iter()
-                .collect();
+            let events = started.map(|id| Event::Collision(player, id));
+            return Ok(events.into_iter().collect());
         }
         if let Some(components) = self.state.entities.get_mut(&player) {
             let moved = ComponentValue::Vec3(Vec3 { x: target, y, z });
             components.insert("Transform".into(), BTreeMap::from([("pos".into(), moved)]));
         }
         let goals = self.find("Goal").into_iter();
-        goals
+        let events = goals
             .filter(|(_, at)| x < at.x && target >= at.x)
             .map(|_| Event::Signal {
                 name: "Reached".into(),
                 argument: "Goal".into(),
-            })
-            .collect()
+            });
+        Ok(events.collect())
     }
 }

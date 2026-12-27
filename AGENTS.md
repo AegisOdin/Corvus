@@ -27,8 +27,7 @@ cargo test --workspace
   only exception.
 - No `unwrap` or `expect` outside tests. Libraries return typed errors built with `thiserror`.
 - Comments explain a non-obvious why. Never restate the code.
-- No dead code, empty `TODO`s or dependencies added ahead of use. The phase 1 skeleton is the one
-  exception, so the root manifest allows `unused_dependencies` until phase 4.
+- No dead code, empty `TODO`s or dependencies added ahead of use.
 - One vertical slice per change, with its test.
 
 ## Known traps
@@ -42,6 +41,13 @@ cargo test --workspace
   in `engine-bevy` must keep the `Euler` cache right, or rollbacks stop being exact.
 - avian3d search trees and contacts only catch up during a step. Code that runs before the first one,
   such as `raycast`, must work from `Transform` and `Collider` directly.
+- Extreme bodies can overflow avian3d even when each value is within bounds. `simulation::step` turns
+  that into a `physics_error`. Dependencies run without debug assertions, which would panic first.
+- avian3d wakes a sleeping body when that body is edited, not when the ground below it is. Edits of a
+  live body go through `components::update`, which wakes the neighbors.
+- Luau must stay repeatable: no clock, no addresses in output, and work counted instead of timed.
+- Nothing may reach stdout except responses. Luau's own `print` writes there, so `api.rs` hides it.
+- Functions made in `Lua::scope` die with it. That is why scripts cannot keep `world.get` in a local.
 - Golden files are the protocol's specification. When output changes, read the new output before you
   update a golden file, and say in the change why the contract moved.
 - `diff` skips values that print the same, so an empty diff does not prove two worlds are equal.

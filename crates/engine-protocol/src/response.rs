@@ -15,12 +15,20 @@ pub enum Response {
     /// Prints nothing for a miss.
     Raycast(Option<Hit>),
     Diff(Vec<Change>),
-    Trace(Vec<TraceEvent>),
-    Snapshot(SnapshotId),
-    Error {
-        code: &'static str,
-        message: String,
+    /// A run that fails reports everything up to that point first.
+    Trace {
+        events: Vec<TraceEvent>,
+        failure: Option<Failure>,
     },
+    Snapshot(SnapshotId),
+    Error(Failure),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Failure {
+    /// Stable identifier that agents can branch on.
+    pub code: &'static str,
+    pub message: String,
 }
 
 /// One query result, with values in the order of the query's `select`.
@@ -70,6 +78,8 @@ pub enum Event {
     Trigger(EntityId, EntityId),
     /// Raised by gameplay code, such as `Reached(Goal)`.
     Signal { name: String, argument: String },
+    /// Debug output of a script. Always reported, because someone asked for it in the code.
+    Print(String),
 }
 
 impl Event {
@@ -79,6 +89,7 @@ impl Event {
             Self::Collision(..) => "Collision",
             Self::Trigger(..) => "Trigger",
             Self::Signal { name, .. } => name,
+            Self::Print(_) => "print",
         }
     }
 }
@@ -120,19 +131,25 @@ impl fmt::Display for Response {
                     writeln!(f, "{change}")?;
                 }
             }
-            Self::Trace(events) => {
+            Self::Trace { events, failure } => {
                 for TraceEvent { frame, event } in events {
                     writeln!(f, "{frame}\t{event}")?;
                 }
+                if let Some(failure) = failure {
+                    writeln!(f, "{failure}")?;
+                }
             }
             Self::Snapshot(id) => writeln!(f, "snapshot\t{id}")?,
-            Self::Error { code, message } => {
-                write!(f, "!\t{code}\t")?;
-                write_escaped(f, message)?;
-                writeln!(f)?;
-            }
+            Self::Error(failure) => writeln!(f, "{failure}")?,
         }
         writeln!(f)
+    }
+}
+
+impl fmt::Display for Failure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "!\t{}\t", self.code)?;
+        write_escaped(f, &self.message)
     }
 }
 
@@ -180,6 +197,10 @@ impl fmt::Display for Event {
                 f.write_str("(")?;
                 write_escaped(f, argument)?;
                 f.write_str(")")
+            }
+            Self::Print(text) => {
+                f.write_str("print\t")?;
+                write_escaped(f, text)
             }
         }
     }

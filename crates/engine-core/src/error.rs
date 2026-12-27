@@ -1,6 +1,6 @@
 use engine_protocol::{EntityId, FieldPath, InputSpan, ParseError, SnapshotId};
 
-use crate::ports::RejectedValue;
+use crate::ports::{Breakdown, RejectedValue, ScriptError};
 
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
@@ -24,6 +24,14 @@ pub enum EngineError {
     NotFinite(FieldPath),
     #[error(transparent)]
     Rejected(#[from] RejectedValue),
+    #[error("`{0}` is not a name: use letters, digits and _, starting with a letter")]
+    InvalidName(String),
+    #[error("{0} is built in and cannot be redefined")]
+    BuiltIn(String),
+    #[error(transparent)]
+    Physics(#[from] Breakdown),
+    #[error(transparent)]
+    Script(#[from] ScriptError),
     #[error("near needs a finite position and a finite radius of 0 or more")]
     InvalidNear,
     #[error("in_aabb needs finite corners with min no greater than max on every axis")]
@@ -45,6 +53,9 @@ impl EngineError {
             Self::UnknownSnapshot(_) => "unknown_snapshot",
             Self::TypeMismatch { .. } => "type_mismatch",
             Self::NotFinite(_) | Self::Rejected(_) => "invalid_value",
+            Self::InvalidName(_) | Self::BuiltIn(_) => "invalid_name",
+            Self::Physics(_) => "physics_error",
+            Self::Script(_) => "script_error",
             Self::InvalidNear | Self::InvalidAabb | Self::InvalidRay => "invalid_query",
             Self::InvalidInput { .. } => "invalid_input",
         }

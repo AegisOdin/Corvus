@@ -2,15 +2,19 @@ use std::collections::BTreeSet;
 
 use avian3d::{
     collision::collider::contact_query,
-    prelude::{Collider, CollisionStart, LinearVelocity, PhysicsPlugins, RigidBody, Sensor},
+    prelude::{
+        AngularVelocity, Collider, CollisionStart, LinearVelocity, PhysicsPlugins, RigidBody,
+        Sensor,
+    },
 };
 use bevy::{
     prelude::{
-        App, Entity, Fixed, FixedUpdate, Messages, MinimalPlugins, Query, Res, Resource, Time,
-        Transform, TransformPlugin, Vec3, Without, World,
+        App, Entity, Fixed, FixedUpdate, Last, Messages, MinimalPlugins, Query, Res, ResMut,
+        Resource, Time, Transform, TransformPlugin, Vec3, Without, World,
     },
     time::TimeUpdateStrategy,
 };
+use engine_core::Breakdown;
 use engine_protocol::{EntityId, Event};
 
 use crate::components::{Controller, Id};
@@ -27,13 +31,19 @@ const GROUND_SLOPE: f32 = 0.7;
 #[derive(Resource, Default)]
 struct Held(BTreeSet<String>);
 
+/// The first body whose numbers overflowed.
+#[derive(Resource, Default)]
+struct Broken(Option<EntityId>);
+
 pub(crate) fn app() -> App {
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, TransformPlugin, PhysicsPlugins::default()))
         .insert_resource(Time::<Fixed>::from_hz(STEPS_PER_SECOND))
         .insert_resource(TimeUpdateStrategy::FixedTimesteps(1))
         .init_resource::<Held>()
-        .add_systems(FixedUpdate, drive_controllers);
+        .init_resource::<Broken>()
+        .add_systems(FixedUpdate, drive_controllers)
+        .add_systems(Last, detect_breakdown);
     app.finish();
     app.cleanup();
     // The first update has no previous time to measure from, so it advances nothing. Spend it here
@@ -42,19 +52,34 @@ pub(crate) fn app() -> App {
     app
 }
 
-pub(crate) fn step(app: &mut App, held: &BTreeSet<&str>) -> Vec<Event> {
+pub(crate) fn step(app: &mut App, held: &BTreeSet<&str>) -> Result<Vec<Event>, Breakdown> {
     app.world_mut().resource_mut::<Held>().0 = held.iter().map(|&it| it.to_owned()).collect();
     app.update();
+    if let Some(id) = app.world().resource::<Broken>().0 {
+        return Err(Breakdown(id));
+    }
     let started: Vec<_> = app
         .world_mut()
         .resource_mut::<Messages<CollisionStart>>()
         .drain()
         .collect();
     let world = app.world();
-    started
+    let events = started
         .iter()
-        .filter_map(|it| contact_event(world, it.collider1, it.collider2))
-        .collect()
+        .filter_map(|it| contact_event(world, it.collider1, it.collider2));
+    Ok(events.collect())
+}
+
+/// No limit on single values can prevent every overflow, because it takes several bodies to cause
+/// one. avian3d would carry on with NaN and spread it.
+fn detect_breakdown(
+    bodies: Query<(&Id, &Transform, &LinearVelocity, &AngularVelocity)>,
+    mut broken: ResMut<Broken>,
+) {
+    let not_finite = bodies.iter().filter(|(_, transform, linear, angular)| {
+        !(transform.is_finite() && linear.is_finite() && angular.is_finite())
+    });
+    broken.0 = not_finite.map(|(id, ..)| id.0).min();
 }
 
 fn contact_event(world: &World, a: Entity, b: Entity) -> Option<Event> {

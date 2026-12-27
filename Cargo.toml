@@ -22,10 +22,13 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 thiserror = "2.0.24"
 
-# The skeleton declares each crate's dependencies before the code that uses them.
-# Phase 4 gives the last one a user: switch this to "deny" then.
+# Dependencies behave as in the released binary. In debug builds avian3d and its math crates would
+# end the session when a number overflows, which `engine-bevy` detects and reports by itself.
+[profile.dev.package."*"]
+debug-assertions = false
+
 [workspace.lints.cargo]
-unused_dependencies = "allow"
+unused_dependencies = "deny"
 
 [workspace.lints.clippy]
 expect_used = "deny"

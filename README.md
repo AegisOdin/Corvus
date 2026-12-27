@@ -4,9 +4,9 @@ Corvus is an open source, local-first game engine that AI agents operate through
 protocol. Agents build, inspect, edit and playtest a game without a window or a GPU; people open the
 same game in a window and play it.
 
-> **Status: phase 3 of 5.** Agents can already build a level from primitives and playtest it with real
-> physics over stdin and stdout. Scripts, rendering, assets, a window and MCP are still missing. See the
-> [roadmap](#roadmap).
+> **Status: phase 4 of 5.** Agents can already build a level from primitives, script its rules in Luau
+> and playtest it with real physics over stdin and stdout. Rendering, assets, a window and MCP are still
+> missing. See the [roadmap](#roadmap).
 
 ## Vision
 
@@ -53,9 +53,9 @@ response means success with nothing to report, and a line that starts with `!` i
 
 ## Example session
 
-The example level has a floor (1), a player (2), a crate (3) and a goal (4). The agent makes the crate
-taller, plays the level, sees that the scripted jump now hits the crate and never reaches the goal, and
-undoes the change:
+The example level has a floor (1), a player (2), a crate (3) and a goal (4), and a
+[script](examples/platformer.luau) that raises `Reached(Goal)`. The agent makes the crate taller, plays
+the level, sees that the player now hits the crate and never reaches the goal, and undoes the change:
 
 ```text
 > {"cmd":"query","select":["Collider.size","Transform.pos"],"without":["Controller"]}
@@ -70,7 +70,7 @@ snapshot	1
 > {"cmd":"set","id":3,"fields":{"Collider.size":[1,3,1],"Transform.pos":[6,1.5,0]}}
 ~	3	Collider.size=1,3,1	Transform.pos=6,1.5,0
 
-> {"cmd":"simulate","frames":180,"inputs":[["MoveRight",0,180],["Jump",45,46]],"watch":["Collision","Trigger"]}
+> {"cmd":"simulate","frames":180,"inputs":[["MoveRight",0,180],["Jump",45,46]],"watch":["Collision","Reached"]}
 0	Collision(1,2)
 63	Collision(2,3)
 119	Collision(1,2)
@@ -79,10 +79,10 @@ snapshot	1
 ~	2	Transform.pos=0,0.9,0
 ~	3	Collider.size=1,1,1	Transform.pos=6,0.5,0
 
-> {"cmd":"simulate","frames":180,"inputs":[["MoveRight",0,180],["Jump",45,46]],"watch":["Collision","Trigger"]}
+> {"cmd":"simulate","frames":180,"inputs":[["MoveRight",0,180],["Jump",45,46]],"watch":["Collision","Reached"]}
 0	Collision(1,2)
 119	Collision(1,2)
-135	Trigger(4,2)
+135	Reached(Goal)
 ```
 
 A test replays this session against the real binary, so it always matches the code. The complete format
@@ -101,6 +101,52 @@ is in the golden files of [`engine-protocol`](crates/engine-protocol/tests/golde
 A collider without a `RigidBody` is a static obstacle. A sensor lets bodies through and reports
 `Trigger(sensor,body)`.
 
+Games add their own with `define`. Fields are typed by their defaults, and a component without fields is
+a tag:
+
+```json
+{"cmd":"define","component":"Enemy","fields":{"hp":3,"speed":1.5}}
+{"cmd":"define","component":"Goal"}
+```
+
+## Scripts
+
+`{"cmd":"scripts","paths":["rules.luau"]}` selects the Luau files that hold the rules of the game. Paths
+are relative to the directory where `corvus` runs. Every `simulate` reads them again, so an edit takes
+effect on the next run without a restart.
+
+```lua
+function update(dt, frame)            -- before each physics step; frame starts at 0 in every run
+	for _, id in world.query("Enemy", "RigidBody") do
+		world.set(id, "RigidBody.vel", vector.create(world.get(id, "Enemy.speed"), 0, 0))
+	end
+end
+
+function on_collision(a, b) end       -- two solid bodies started touching
+function on_trigger(sensor, body) end -- a body entered a sensor
+```
+
+| Function | Result |
+| --- | --- |
+| `world.query(component, ...)` | Ids of the entities that have every component, in order |
+| `world.get(id, "Enemy.hp")` | The value, or `nil` if the entity or the component is missing |
+| `world.set(id, "Enemy.hp", 2)` | Adds the component if it is missing |
+| `world.has(id, component)`, `world.add(id, component)`, `world.remove(id, component)` | |
+| `world.spawn({ Transform = { pos = vector.create(0, 5, 0) }, Enemy = {} })` | The new id |
+| `world.despawn(id)` | |
+| `world.raycast(from, dir, max)` | Id, distance and point of the nearest solid, or `nil` |
+| `held("Jump")` | Whether the input is held in this frame |
+| `signal("Reached", "Goal")` | Adds `Reached(Goal)` to the trace of whoever watches `Reached` |
+| `print(...)` | Always added to the trace |
+
+Scripts keep nothing between runs. State that must last, or that another script needs, belongs in a
+component, where `query`, `diff` and `rollback` see it too. `math.random` follows the seed of the run.
+There is no access to files, the network or the clock. A script that fails stops the run on that frame and
+leaves the world as it was then.
+
+Runs repeat exactly as long as scripts avoid memory addresses: do not call `tostring` on a table, and do
+not loop with `pairs` over a table that has tables or functions as keys.
+
 ## Roadmap
 
 | Phase | Scope | Status |
@@ -108,8 +154,8 @@ A collider without a `RigidBody` is a static obstacle. A sensor lets bodies thro
 | 1 | Workspace, crate boundaries, docs, CI | Done |
 | 2 | Protocol, core traits, golden tests | Done |
 | 3 | Headless deterministic simulation, physics, queries, diffs, transactions, stdio | Done |
-| 4 | Luau scripting with hot reload, custom components, end-to-end platformer test | Next |
-| 5 | PNG capture, glTF assets, audio, windowed mode, scene files, MCP server | Planned |
+| 4 | Luau scripting with hot reload, custom components, end-to-end platformer test | Done |
+| 5 | PNG capture, glTF assets, audio, windowed mode, scene files, MCP server | Next |
 
 ## Contributing
 

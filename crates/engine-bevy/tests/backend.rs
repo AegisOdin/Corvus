@@ -3,10 +3,51 @@
 #![allow(clippy::unwrap_used)]
 
 use engine_bevy::BevyBackend;
-use engine_core::Engine;
+use engine_core::{Frame, ScriptError, ScriptRuntime, World};
+use engine_protocol::{ComponentValue, EntityId, Event, FieldPath};
+
+type EditWorld = fn(&mut World);
+type Engine<S = ()> = engine_core::Engine<BevyBackend, S>;
+
+/// Edits the world before every step of a run, as a script would.
+struct Edit<F>(F);
+
+impl<F: FnMut(u32, World)> ScriptRuntime for Edit<F> {
+    fn load(&mut self, _paths: &[String]) -> Result<(), ScriptError> {
+        Ok(())
+    }
+
+    fn begin(&mut self, _seed: u64) -> Result<(), ScriptError> {
+        Ok(())
+    }
+
+    fn update(&mut self, frame: Frame) -> Result<(), ScriptError> {
+        (self.0)(frame.number, frame.world);
+        Ok(())
+    }
+
+    fn react(&mut self, _frame: Frame, _contacts: &[Event]) -> Result<(), ScriptError> {
+        Ok(())
+    }
+}
+
+fn write(world: &mut World, id: u64, path: &str, value: ComponentValue) {
+    let (component, field) = path.split_once('.').unwrap();
+    let path = FieldPath {
+        component: component.into(),
+        field: field.into(),
+    };
+    world
+        .set(EntityId(id), &[], &[], &[(path, value)].into())
+        .unwrap();
+}
+
+fn vec3(x: f32, y: f32, z: f32) -> ComponentValue {
+    ComponentValue::Vec3([x, y, z].into())
+}
 
 /// Runs commands that must succeed and returns the last response without its terminator.
-fn run(engine: &mut Engine<BevyBackend>, commands: &[&str]) -> String {
+fn run<S: ScriptRuntime>(engine: &mut Engine<S>, commands: &[&str]) -> String {
     let mut last = String::new();
     for command in commands {
         last = engine.respond(command).to_string();
@@ -15,8 +56,8 @@ fn run(engine: &mut Engine<BevyBackend>, commands: &[&str]) -> String {
     last.trim_end().to_owned()
 }
 
-fn engine(commands: &[&str]) -> Engine<BevyBackend> {
-    let mut engine = Engine::new(BevyBackend::default());
+fn engine(commands: &[&str]) -> Engine {
+    let mut engine = Engine::new(BevyBackend::default(), ());
     run(&mut engine, commands);
     engine
 }
@@ -30,13 +71,18 @@ fn events(trace: &str) -> Vec<&str> {
 }
 
 /// The exact world. `Debug` prints floats with every significant digit and the sign of zero.
-fn bits(engine: &Engine<BevyBackend>) -> String {
+fn bits<S: ScriptRuntime>(engine: &Engine<S>) -> String {
     format!("{:?}", engine.state())
 }
 
 /// One selected number of one entity, unrounded.
-fn number(engine: &Engine<BevyBackend>, id: u64, component: &str, field: &str, axis: usize) -> f32 {
-    use engine_protocol::{ComponentValue, EntityId};
+fn number<S: ScriptRuntime>(
+    engine: &Engine<S>,
+    id: u64,
+    component: &str,
+    field: &str,
+    axis: usize,
+) -> f32 {
     match &engine.state().entities[&EntityId(id)][component][field] {
         ComponentValue::Vec3(it) => [it.x, it.y, it.z][axis],
         other => panic!("{component}.{field} is {other:?}"),
@@ -65,7 +111,7 @@ fn messy_level() -> Vec<String> {
     level
 }
 
-fn messy_engine() -> Engine<BevyBackend> {
+fn messy_engine() -> Engine {
     let level = messy_level();
     engine(&level.iter().map(String::as_str).collect::<Vec<_>>())
 }
@@ -235,7 +281,8 @@ fn raycast_finds_the_nearest_solid_as_last_edited() {
 #[test]
 fn written_values_read_back_exactly() {
     for fields in [
-        r#""Transform.pos":[0.1,-2.7,1e-3],"Transform.rot":[10,200,-33.3],"Transform.scale":[0.3,1,7]"#,
+        r#""Transform.pos":[0.1,-2.7,1e-3],"Transform.rot":[10,200,-33.3]"#,
+        r#""Transform.scale":[0.3,1,7]"#,
         r#""RigidBody.kind":"kinematic","RigidBody.vel":[0.1,0.2,0.3],"RigidBody.spin":[1.1,0,-4]"#,
         r#""Collider.shape":"capsule","Collider.size":[0.6,1.8,0.6],"Collider.sensor":true"#,
         r#""Collider.shape":"sphere","Collider.size":[0.7,0.7,0.7]"#,
@@ -246,6 +293,12 @@ fn written_values_read_back_exactly() {
         run(&mut engine, &[&set]);
         let written = bits(&engine);
         assert_eq!(run(&mut engine, &[&set]), "", "{fields}");
+
+        // The same edit of an entity that already has the component, which changes it in place.
+        let component = fields.trim_start_matches('"').split('.').next().unwrap();
+        let spawn = format!(r#"{{"cmd":"spawn","add":["{component}"]}}"#);
+        assert_eq!(bits(&self::engine(&[&spawn, &set])), written, "{fields}");
+
         run(
             &mut engine,
             &[
@@ -267,6 +320,10 @@ fn a_body_that_left_the_bounds_does_not_break_the_session() {
     let fallen = bits(&engine);
     run(&mut engine, &[fall, r#"{"cmd":"rollback","snapshot":1}"#]);
     assert_eq!(bits(&engine), fallen);
+    run(
+        &mut engine,
+        &[r#"{"cmd":"set","id":1,"fields":{"RigidBody.spin":[1,0,0]}}"#],
+    );
 }
 
 #[test]
@@ -334,4 +391,139 @@ fn rejected_values_explain_themselves_and_change_nothing() {
         "!\tinvalid_value\tCollider.size: must be equal on every axis for a sphere\n\n"
     );
     assert_eq!(bits(&engine), before);
+}
+
+#[test]
+fn editing_a_run_wakes_whatever_it_affects() {
+    let edits: [(&str, &str, EditWorld); 10] = [
+        ("push the crate", "static", |world| {
+            write(world, 2, "RigidBody.vel", vec3(0.0, 4.0, 0.0));
+        }),
+        ("move the crate", "static", |world| {
+            write(world, 2, "Transform.pos", vec3(0.0, 9.0, 0.0));
+        }),
+        ("move the floor", "static", |world| {
+            write(world, 1, "Transform.pos", vec3(0.0, -9.0, 0.0));
+        }),
+        ("move the platform", "kinematic", |world| {
+            write(world, 1, "Transform.pos", vec3(0.0, -9.0, 0.0));
+        }),
+        ("tilt the floor", "static", |world| {
+            write(world, 1, "Transform.rot", vec3(0.0, 0.0, 45.0));
+        }),
+        ("drive the platform", "kinematic", |world| {
+            write(world, 1, "RigidBody.vel", vec3(0.0, -5.0, 0.0));
+        }),
+        ("move a wall into the crate", "static", |world| {
+            write(world, 3, "Transform.pos", vec3(0.8, 0.5, 0.0));
+        }),
+        ("drive a wall into the crate", "static", |world| {
+            write(world, 3, "RigidBody.vel", vec3(-60.0, 0.0, 0.0));
+        }),
+        ("open the floor", "static", |world| {
+            write(world, 1, "Collider.sensor", ComponentValue::Bool(true));
+        }),
+        ("remove the floor", "static", |world| {
+            world.despawn(EntityId(1)).unwrap();
+        }),
+    ];
+    for (name, floor, edit) in edits {
+        let script = Edit(move |frame, mut world: World| {
+            if frame == 300 {
+                edit(&mut world);
+            }
+        });
+        let mut engine = Engine::new(BevyBackend::default(), script);
+        run(
+            &mut engine,
+            &[
+                &GROUND.replace("static", floor),
+                r#"{"cmd":"spawn","add":["RigidBody"],"fields":{"Collider.size":[1,1,1],"Transform.pos":[0,0.5,0]}}"#,
+                r#"{"cmd":"spawn","fields":{"RigidBody.kind":"kinematic","Collider.size":[1,1,1],"Transform.pos":[5,0.5,0]}}"#,
+                r#"{"cmd":"simulate","frames":300,"watch":[]}"#,
+            ],
+        );
+        assert!((number(&engine, 2, "Transform", "pos", 1) - 0.5).abs() < 0.01);
+        run(
+            &mut engine,
+            &[r#"{"cmd":"simulate","frames":310,"watch":[]}"#],
+        );
+        let speed = |axis| number(&engine, 2, "RigidBody", "vel", axis).abs();
+        let fastest = speed(0).max(speed(1));
+        assert!(fastest > 0.3, "{name}: the crate still has speed {fastest}");
+    }
+}
+
+#[test]
+fn editing_a_run_keeps_the_contacts_it_does_not_change() {
+    let script = Edit(|frame: u32, mut world: World| {
+        write(
+            &mut world,
+            2,
+            "Counter.frames",
+            ComponentValue::Int(frame.into()),
+        );
+        write(&mut world, 2, "RigidBody.vel", vec3(1.0, 0.0, 0.0));
+        write(&mut world, 2, "Transform.rot", vec3(0.0, frame as f32, 0.0));
+    });
+    let mut engine = Engine::new(BevyBackend::default(), script);
+    let trace = run(
+        &mut engine,
+        &[
+            r#"{"cmd":"define","component":"Counter","fields":{"frames":0}}"#,
+            GROUND,
+            r#"{"cmd":"spawn","add":["RigidBody","Collider"],"fields":{"Transform.pos":[0,0.5,0]}}"#,
+            r#"{"cmd":"simulate","frames":60,"watch":["Collision"]}"#,
+        ],
+    );
+    assert_eq!(events(&trace), ["Collision(1,2)"]);
+    let row = run(
+        &mut engine,
+        &[r#"{"cmd":"query","select":["Counter.frames","Transform.rot"]}"#],
+    );
+    assert!(row.ends_with("2\t59\t0,59,0"), "{row}");
+}
+
+#[test]
+fn gameplay_components_are_stored_as_given() {
+    let mut engine = engine(&[
+        r#"{"cmd":"define","component":"Loot","fields":{"gold":0,"name":"","worth":0.5}}"#,
+        r#"{"cmd":"define","component":"Rare"}"#,
+        r#"{"cmd":"spawn","add":["Rare"],"fields":{"Loot.name":"ring","Loot.worth":1e30}}"#,
+        r#"{"cmd":"spawn","fields":{"Loot.gold":3,"Transform.pos":[1,0,0]}}"#,
+        r#"{"cmd":"snapshot"}"#,
+    ]);
+    let before = bits(&engine);
+    assert_eq!(
+        run(
+            &mut engine,
+            &[r#"{"cmd":"query","select":["Loot.gold","Loot.name"],"with":["Rare"]}"#],
+        ),
+        "id\tLoot.gold\tLoot.name\n1\t0\tring"
+    );
+    run(
+        &mut engine,
+        &[
+            r#"{"cmd":"set","id":1,"remove":["Loot"]}"#,
+            r#"{"cmd":"set","id":2,"add":["Collider"],"fields":{"Loot.gold":9}}"#,
+            r#"{"cmd":"simulate","frames":2,"watch":[]}"#,
+            r#"{"cmd":"rollback","snapshot":1}"#,
+        ],
+    );
+    assert_eq!(bits(&engine), before);
+}
+
+#[test]
+fn an_overflow_in_physics_is_reported_and_can_be_undone() {
+    let needle = r#"{"cmd":"spawn","add":["RigidBody"],"fields":{"Collider.size":[0.001,100000,0.001],"RigidBody.spin":[100000,100000,0]}}"#;
+    let mut engine = engine(&[GROUND, needle, needle, r#"{"cmd":"snapshot"}"#]);
+    let before = bits(&engine);
+    let simulate = r#"{"cmd":"simulate","frames":60,"watch":[]}"#;
+    let trace = engine.respond(simulate).to_string();
+    assert!(trace.starts_with("!\tphysics_error\tframe "), "{trace}");
+    assert_eq!(engine.respond(simulate).to_string().lines().count(), 2);
+
+    run(&mut engine, &[r#"{"cmd":"rollback","snapshot":1}"#]);
+    assert_eq!(bits(&engine), before);
+    assert_eq!(engine.respond(simulate).to_string(), trace);
 }

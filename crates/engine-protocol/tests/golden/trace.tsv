@@ -1,4 +1,6 @@
 12	Collision(1,2)
 48	Trigger(5,1)
 48	Reached(Goal)
+60	print	two\nlines
+!	script_error	frame 60: rules.luau:3: attempt to index nil
 

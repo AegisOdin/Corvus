@@ -1,0 +1,379 @@
+//! Runs Luau scripts against the real physics backend.
+
+#![allow(clippy::unwrap_used)]
+
+use std::{fs, path::PathBuf, time::Instant};
+
+use engine_bevy::BevyBackend;
+use engine_core::ScriptRuntime;
+use engine_scripting::LuauRuntime;
+
+type Engine = engine_core::Engine<BevyBackend, LuauRuntime>;
+
+const GROUND: &str =
+    r#"{"cmd":"spawn","fields":{"Collider.size":[40,1,40],"Transform.pos":[0,-0.5,0]}}"#;
+const CRATE: &str = r#"{"cmd":"spawn","add":["RigidBody","Collider","Enemy"],"fields":{"Transform.pos":[0,0.5,0]}}"#;
+const ENEMY: &str = r#"{"cmd":"define","component":"Enemy","fields":{"hp":3,"name":"orc"}}"#;
+
+/// A script file that a test may rewrite.
+struct File(PathBuf);
+
+impl File {
+    fn new(name: &str, source: &str) -> Self {
+        let file = Self(PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name));
+        file.write(source);
+        file
+    }
+
+    fn write(&self, source: &str) {
+        fs::write(&self.0, source).unwrap();
+    }
+
+    fn path(&self) -> String {
+        self.0.to_str().unwrap().replace('\\', "/")
+    }
+}
+
+fn run(engine: &mut Engine, commands: &[&str]) -> String {
+    let mut last = String::new();
+    for command in commands {
+        last = engine.respond(command).to_string();
+    }
+    last.trim_end().to_owned()
+}
+
+fn load(engine: &mut Engine, files: &[&File]) -> String {
+    let paths: Vec<_> = files.iter().map(|it| format!("{:?}", it.path())).collect();
+    let command = format!(r#"{{"cmd":"scripts","paths":[{}]}}"#, paths.join(","));
+    run(engine, &[&command])
+}
+
+/// An entity 1 that is the ground, an entity 2 that is a crate lying on it, and one script.
+fn scene(file: &File) -> Engine {
+    let mut engine = Engine::new(BevyBackend::default(), LuauRuntime::default());
+    run(&mut engine, &[ENEMY, GROUND, CRATE]);
+    assert_eq!(load(&mut engine, &[file]), "");
+    engine
+}
+
+fn simulate(frames: u32, seed: u64) -> String {
+    format!(
+        r#"{{"cmd":"simulate","frames":{frames},"seed":{seed},"inputs":[["Fire",1,2]],"watch":["Collision","Trigger","Hit"]}}"#
+    )
+}
+
+#[test]
+fn an_edited_script_takes_effect_without_a_restart() {
+    let hit = |amount: u32| {
+        format!(
+            r#"function update() world.set(2, "Enemy.hp", world.get(2, "Enemy.hp") + {amount}) end"#
+        )
+    };
+    let hp = r#"{"cmd":"query","select":["Enemy.hp"]}"#;
+    let file = File::new("reload.luau", &hit(1));
+    let mut engine = scene(&file);
+    run(&mut engine, &[&simulate(10, 0)]);
+    assert_eq!(run(&mut engine, &[hp]), "id\tEnemy.hp\n2\t13");
+
+    file.write(&hit(100));
+    run(&mut engine, &[&simulate(10, 0)]);
+    assert_eq!(run(&mut engine, &[hp]), "id\tEnemy.hp\n2\t1013");
+
+    file.write("function update(");
+    let before = engine.state();
+    let error = run(&mut engine, &[&simulate(10, 0)]);
+    assert!(error.starts_with("!\tscript_error\t"), "{error}");
+    assert_eq!(engine.state(), before);
+
+    file.write(&hit(0));
+    assert_eq!(run(&mut engine, &[&simulate(10, 0)]), "0\tCollision(1,2)");
+}
+
+#[test]
+fn the_readme_script_runs() {
+    let readme = include_str!("../../../README.md");
+    let (_, rest) = readme.split_once("```lua\n").unwrap();
+    let file = File::new("readme.luau", rest.split_once("```").unwrap().0);
+    let mut engine = scene(&file);
+    let define = r#"{"cmd":"define","component":"Enemy","fields":{"hp":3,"speed":1.5}}"#;
+    let trace = run(&mut engine, &[define, &simulate(60, 0)]);
+    assert_eq!(trace, "0\tCollision(1,2)");
+    let velocity = r#"{"cmd":"query","select":["RigidBody.vel"],"with":["Enemy"]}"#;
+    let row = run(&mut engine, &[velocity]);
+    assert!(row.contains("\n2\t1."), "{row}");
+}
+
+#[test]
+fn a_reload_takes_less_than_ten_milliseconds() {
+    let file = File::new(
+        "speed.luau",
+        include_str!("../../../examples/platformer.luau"),
+    );
+    let mut scripts = LuauRuntime::default();
+    scripts.load(&[file.path()]).unwrap();
+    let fastest = (0..10).map(|_| {
+        let start = Instant::now();
+        scripts.begin(0).unwrap();
+        start.elapsed().as_millis()
+    });
+    // The fastest of several, because a busy machine can delay any single one.
+    assert!(fastest.min().unwrap() < 10);
+}
+
+#[test]
+fn scripts_read_write_spawn_and_react() {
+    let file = File::new(
+        "api.luau",
+        r#"
+        function update(dt, frame)
+            if frame == 0 then
+                local id = world.spawn({
+                    Transform = { pos = vector.create(0, 5, 0) },
+                    Enemy = { name = "bat" },
+                })
+                world.add(id, "Collider")
+                world.set(id, "Enemy.hp", 0 * -1)
+                print(id, world.get(id, "Enemy.name"), world.get(id, "Enemy.hp"), world.get(id, "Transform.pos").y)
+                print(world.raycast(vector.create(0, 9, 0), vector.create(0, -1, 0)))
+                print(world.raycast(vector.create(0, 9, 0), vector.create(0, 1, 0)))
+                print(#world.query(), #world.query("Enemy"), #world.query("Enemy", "RigidBody"))
+            elseif held("Fire") then
+                world.despawn(3)
+                world.remove(2, "Enemy")
+                print(world.has(2, "Enemy"), world.get(2, "Enemy.hp"), world.has(3, "Enemy"))
+            end
+        end
+
+        function on_collision(a, b)
+            signal("Hit", b)
+            signal("Unwatched")
+            world.set(b, "RigidBody.vel", { 0, 3, 0 })
+        end
+        "#,
+    );
+    let trace = run(&mut scene(&file), &[&simulate(3, 0)]);
+    assert_eq!(
+        trace.lines().collect::<Vec<_>>(),
+        [
+            "0\tprint\t3 bat 0 5",
+            "0\tprint\t3 3.5 0,5.5,0",
+            "0\tprint\tnil nil nil",
+            "0\tprint\t3 2 1",
+            "0\tCollision(1,2)",
+            "0\tHit(2)",
+            "1\tprint\tfalse nil false",
+        ]
+    );
+}
+
+#[test]
+fn mistakes_are_explained_where_they_happen() {
+    let cases = [
+        (
+            "function update(\n",
+            "2: Expected identifier when parsing variable name, got <eof>",
+        ),
+        ("local x = nil\nx.y = 1", "2: attempt to index nil with 'y'"),
+        (
+            "while true do end",
+            "1: too much work for one frame, is there an endless loop?",
+        ),
+        (
+            "local get = world.get",
+            "1: world.get only works while update, on_collision or on_trigger runs",
+        ),
+        (
+            "print('hi')",
+            "1: print only works while update, on_collision or on_trigger runs",
+        ),
+        (
+            "function on_hit() end",
+            " nothing calls on_hit, the callbacks are on_collision, on_trigger, update",
+        ),
+        (
+            "math.floor = print",
+            "1: attempt to modify a readonly table",
+        ),
+        ("print(os.clock())", "1: attempt to index nil with 'clock'"),
+        ("require('other')", "1: attempt to call a nil value"),
+    ];
+    let file = File::new("load_errors.luau", "");
+    let mut engine = scene(&file);
+    for (source, message) in cases {
+        file.write(source);
+        let expected = format!("!\tscript_error\t{}:{message}", file.path());
+        assert_eq!(load(&mut engine, &[&file]), expected, "{source}");
+    }
+
+    let cases = [
+        ("error('boom')", "boom"),
+        (
+            "while true do pcall(function() while true do end end) end",
+            "too much work for one frame, is there an endless loop?",
+        ),
+        (
+            "while true do world.spawn() end",
+            "too much work for one frame, is there an endless loop?",
+        ),
+        (
+            "world.find('Enemy')",
+            "world.find does not exist, use one of add, despawn, get, has, query, raycast, remove, set, spawn",
+        ),
+        (
+            "world.get(nil, 'Enemy.hp')",
+            "expected an entity id, got nil",
+        ),
+        (
+            "world.get(2, 'hp')",
+            "`hp` is not a field path like `Transform.pos`",
+        ),
+        ("world.set(9, 'Enemy.hp', 1)", "entity 9 does not exist"),
+        (
+            "world.set(2, 'Enemy.hp', 1.5)",
+            "Enemy.hp expects int, got float",
+        ),
+        (
+            "world.set(2, 'Enemy.hp', nil)",
+            "expected a boolean, a number, a string or a vector, got nil",
+        ),
+        (
+            "world.set(2, 'Transform.pos', vector.one / 0)",
+            "Transform.pos must be finite",
+        ),
+        (
+            "world.add(2, 'Ghost')",
+            "component Ghost is not in the schema",
+        ),
+        (
+            "world.spawn({ 'Enemy' })",
+            "expected components such as { Transform = { pos = vector.zero } }, got table",
+        ),
+        (
+            "world.spawn({ Enemy = { hp = {} } })",
+            "Enemy.hp: expected a boolean, a number, a string or a vector, got table",
+        ),
+    ];
+    for (source, message) in cases {
+        file.write(&format!(
+            "function update(dt, frame)\nif frame == 1 then\n{source}\nend end"
+        ));
+        let mut engine = scene(&file);
+        let expected = format!(
+            "0\tCollision(1,2)\n!\tscript_error\tframe 1: {}:3: {message}",
+            file.path()
+        );
+        assert_eq!(run(&mut engine, &[&simulate(3, 0)]), expected, "{source}");
+    }
+}
+
+#[test]
+fn errors_without_a_line_still_name_the_file() {
+    let file = File::new("no_line.luau", "");
+    let cases = [
+        (
+            "local get\nfunction update() if get then get(2, 'Enemy.hp') end get = world.get end",
+            "frame 1",
+            "a function saved from world only works during the callback that saved it",
+        ),
+        (
+            "local t = {}\nfunction update() while true do t[#t + 1] = string.rep('x', 1e6) .. #t end end",
+            "frame 0",
+            "memory error: not enough memory",
+        ),
+    ];
+    for (source, frame, message) in cases {
+        file.write(source);
+        let trace = run(&mut scene(&file), &[&simulate(3, 0)]);
+        let expected = format!("!\tscript_error\t{frame}: {}: {message}", file.path());
+        assert_eq!(trace.lines().last(), Some(&*expected));
+    }
+}
+
+#[test]
+fn scripts_can_catch_and_print_errors() {
+    let file = File::new(
+        "catch.luau",
+        "function update()\nprint(pcall(function() world.get(nil, 'Enemy.hp') end))\nend",
+    );
+    let trace = run(
+        &mut scene(&file),
+        &[r#"{"cmd":"simulate","frames":1,"watch":[]}"#],
+    );
+    let expected = format!(
+        "0\tprint\tfalse {}:2: expected an entity id, got nil",
+        file.path()
+    );
+    assert_eq!(trace, expected);
+}
+
+#[test]
+fn work_is_limited_per_frame_and_not_per_run() {
+    let file = File::new(
+        "flood.luau",
+        "function update() for i = 1, 100 do print(i) end end",
+    );
+    let simulate = r#"{"cmd":"simulate","frames":20,"watch":[]}"#;
+    let mut engine = scene(&file);
+    assert_eq!(run(&mut engine, &[simulate]).lines().count(), 2_000);
+
+    file.write("function update() while true do print('x') end end");
+    assert_eq!(run(&mut engine, &[simulate]).lines().count(), 1_000);
+}
+
+#[test]
+fn scripts_are_isolated_and_forget_everything_between_runs() {
+    let counter = "n = 0\nfunction update() n += 1; print(n) end";
+    let [first, second] = ["first.luau", "second.luau"].map(|name| File::new(name, counter));
+    let mut engine = scene(&first);
+    assert_eq!(load(&mut engine, &[&first, &second]), "");
+    let run_twice = r#"{"cmd":"simulate","frames":2,"watch":[]}"#;
+    let expected = "0\tprint\t1\n0\tprint\t1\n1\tprint\t2\n1\tprint\t2";
+    assert_eq!(run(&mut engine, &[run_twice]), expected);
+    assert_eq!(run(&mut engine, &[run_twice]), expected);
+
+    let missing = r#"{"cmd":"scripts","paths":["missing.luau"]}"#;
+    let error = "!\tscript_error\tmissing.luau: file not found";
+    assert_eq!(run(&mut engine, &[missing]), error);
+    assert_eq!(run(&mut engine, &[run_twice]), expected);
+
+    assert_eq!(load(&mut engine, &[]), "");
+    assert_eq!(run(&mut engine, &[run_twice]), "");
+}
+
+#[test]
+fn a_scripted_run_repeats_bit_for_bit_and_depends_on_the_seed() {
+    let file = File::new(
+        "random.luau",
+        r#"
+        function update(dt, frame)
+            if frame % 10 == 0 then
+                local id = world.spawn({
+                    Collider = {},
+                    RigidBody = { spin = vector.create(math.random(), math.random(), 0) },
+                    Transform = { pos = vector.create(math.random(-2, 2), 6, math.random()) },
+                    Enemy = { hp = math.random(1, 100) },
+                })
+                if math.random() < 0.3 then world.despawn(id) end
+            end
+        end
+
+        function on_collision(a, b)
+            for name, hit in { left = a, right = b } do signal("Hit", name .. hit) end
+        end
+        "#,
+    );
+    let play = |engine: &mut Engine, seed| {
+        let trace = run(engine, &[&simulate(180, seed)]);
+        assert!(trace.contains("Hit(") && !trace.contains('!'), "{trace}");
+        (trace, format!("{:?}", engine.state()))
+    };
+    let mut engine = scene(&file);
+    run(&mut engine, &[r#"{"cmd":"snapshot"}"#]);
+    let first = play(&mut engine, 7);
+    run(&mut engine, &[r#"{"cmd":"rollback","snapshot":1}"#]);
+    assert_eq!(play(&mut engine, 7), first);
+    assert_eq!(play(&mut scene(&file), 7), first);
+    assert_ne!(play(&mut scene(&file), 8), first);
+    // Seeds that only differ above the 32 bits that Luau takes.
+    assert_ne!(play(&mut scene(&file), 7 + (1 << 32)), first);
+}

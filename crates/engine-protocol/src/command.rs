@@ -11,13 +11,14 @@ pub enum Command {
     Schema {},
     Query(Query),
     Raycast(Ray),
-    /// Creates an entity. Components named by `fields` need not be repeated in `add`.
-    Spawn {
+    /// Registers a gameplay component with its default values, or changes one. Without fields it is
+    /// a tag.
+    Define {
+        component: String,
         #[serde(default)]
-        add: Vec<String>,
-        #[serde(default)]
-        fields: BTreeMap<FieldPath, ComponentValue>,
+        fields: BTreeMap<String, ComponentValue>,
     },
+    Spawn(Spawn),
     Set {
         id: EntityId,
         #[serde(default)]
@@ -41,7 +42,21 @@ pub enum Command {
     Rollback {
         snapshot: SnapshotId,
     },
+    /// Replaces the active scripts. They run in this order.
+    Scripts {
+        paths: Vec<String>,
+    },
     Simulate(Simulation),
+}
+
+/// Describes a new entity. Components named by `fields` need not be repeated in `add`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Spawn {
+    #[serde(default)]
+    pub add: Vec<String>,
+    #[serde(default)]
+    pub fields: BTreeMap<FieldPath, ComponentValue>,
 }
 
 /// Matches entities that have every selected field and pass every filter. The spatial filters test

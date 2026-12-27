@@ -162,8 +162,61 @@ snapshot	3
 !	invalid_input	input Jump [5,5) is empty or outside the 10 frame run
 
 > {"cmd":"qery"}
-!	bad_command	unknown variant `qery`, expected one of `schema`, `query`, `raycast`, `spawn`, `set`, `despawn`, `diff`, `snapshot`, `commit`, `rollback`, `simulate`
+!	bad_command	unknown variant `qery`, expected one of `schema`, `query`, `raycast`, `define`, `spawn`, `set`, `despawn`, `diff`, `snapshot`, `commit`, `rollback`, `scripts`, `simulate`
 
 > {"cmd":"spawn"}
 +	4
+
+> {"cmd":"snapshot"}
+snapshot	4
+
+> {"cmd":"define","component":"Enemy","fields":{"hp":3,"speed":1.5}}
+
+> {"cmd":"define","component":"Boss"}
+
+> {"cmd":"schema"}
+Boss
+Crate
+Enemy	hp:int	speed:float
+Goal
+Health	current:int	regen:float
+Player
+Transform	pos:vec3
+
+> {"cmd":"set","id":4,"add":["Boss"],"fields":{"Enemy.hp":7}}
+~	4	+Boss	+Enemy
+
+> {"cmd":"query","select":["Enemy.hp","Enemy.speed"],"with":["Boss"]}
+id	Enemy.hp	Enemy.speed
+4	7	1.5
+
+> {"cmd":"define","component":"Enemy","fields":{"hp":1,"speed":2,"name":"orc"}}
+~	4	Enemy.name=orc	Enemy.speed=2
+
+> {"cmd":"query","select":["Enemy.hp","Enemy.name","Enemy.speed"]}
+id	Enemy.hp	Enemy.name	Enemy.speed
+4	7	orc	2
+
+> {"cmd":"rollback","snapshot":4}
+~	4	-Boss	-Enemy
+
+> {"cmd":"query","with":["Enemy"]}
+!	unknown_component	component Enemy is not in the schema
+
+> {"cmd":"define","component":"Transform"}
+!	invalid_name	Transform is built in and cannot be redefined
+
+> {"cmd":"define","component":"Big Boss"}
+!	invalid_name	`Big Boss` is not a name: use letters, digits and _, starting with a letter
+
+> {"cmd":"define","component":"Enemy","fields":{"a.b":1}}
+!	invalid_name	`a.b` is not a name: use letters, digits and _, starting with a letter
+
+> {"cmd":"define","component":"Enemy","fields":{"hp":1e40}}
+!	invalid_value	Enemy.hp must be finite
+
+> {"cmd":"scripts","paths":[]}
+
+> {"cmd":"scripts","paths":["rules.luau"]}
+!	script_error	this engine cannot run scripts
 

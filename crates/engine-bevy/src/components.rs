@@ -1,10 +1,14 @@
 //! Translation between protocol components and the Bevy components that implement them.
 
+use avian3d::dynamics::solver::islands::{BodyIslandNode, WakeIslands};
 use avian3d::prelude::{
-    AngularVelocity, CoefficientCombine, Collider, CollisionEventsEnabled, Friction,
+    AngularVelocity, CoefficientCombine, Collider, CollisionEventsEnabled, ContactGraph, Friction,
     LinearVelocity, LockedAxes, Position, RigidBody, Rotation, Sensor,
 };
-use bevy::prelude::{Component, Entity, EntityRef, EulerRot, Quat, Transform, Vec3, World};
+use bevy::ecs::component::Mutable;
+use bevy::prelude::{
+    Command, Component, Entity, EntityRef, EntityWorldMut, EulerRot, Quat, Transform, Vec3, World,
+};
 use engine_core::RejectedValue;
 use engine_protocol::{ComponentValue, Components, EntityId, FieldPath, Vec3 as NeutralVec3};
 
@@ -54,6 +58,10 @@ enum ShapeKind {
 /// such a collider but lets everything pass through it, which nobody who places a wall expects.
 #[derive(Component)]
 struct ImpliedBody;
+
+/// Components defined by the game, which mean nothing to Bevy or avian3d.
+#[derive(Component)]
+pub(crate) struct Gameplay(pub Components);
 
 /// Remembers the angles behind a rotation. Converting them to a quaternion and back loses bits,
 /// and a rollback has to restore the exact values.
@@ -112,7 +120,9 @@ pub(crate) fn has(entity: EntityRef, component: &str) -> bool {
         "Controller" => entity.contains::<Controller>(),
         "RigidBody" => entity.contains::<RigidBody>() && !entity.contains::<ImpliedBody>(),
         "Transform" => entity.contains::<Transform>(),
-        _ => false,
+        _ => entity
+            .get::<Gameplay>()
+            .is_some_and(|it| it.0.contains_key(component)),
     }
 }
 
@@ -134,7 +144,12 @@ pub(crate) fn field(entity: EntityRef, component: &str, field: &str) -> Option<C
         ("Transform", "pos") => vec3(entity.get::<Transform>()?.translation),
         ("Transform", "rot") => vec3(degrees(entity)?),
         ("Transform", "scale") => vec3(entity.get::<Transform>()?.scale),
-        _ => return None,
+        _ => entity
+            .get::<Gameplay>()?
+            .0
+            .get(component)?
+            .get(field)?
+            .clone(),
     })
 }
 
@@ -149,11 +164,19 @@ fn degrees(entity: EntityRef) -> Option<Vec3> {
     }
 }
 
-/// Checks what an agent wrote. States captured from a simulation skip this: a body that keeps falling
-/// leaves the bounds legitimately, and a rollback must still accept it.
-pub(crate) fn check_bounds(components: &Components) -> Result<(), RejectedValue> {
-    for (component, values) in components {
+/// Checks the values of `after` that somebody wrote, which are those that differ from `before`. The
+/// rest may come from the simulation, where a body that keeps falling leaves the bounds legitimately.
+pub(crate) fn check_bounds(
+    schema: &Components,
+    before: &Components,
+    after: &Components,
+) -> Result<(), RejectedValue> {
+    for (component, values) in after.iter().filter(|(name, _)| schema.contains_key(*name)) {
+        let old = before.get(component);
         for (field, value) in values {
+            if old.and_then(|it| it.get(field)) == Some(value) {
+                continue;
+            }
             let magnitude = match value {
                 ComponentValue::Float(value) => value.abs(),
                 ComponentValue::Vec3(value) => vector(*value).abs().max_element(),
@@ -165,7 +188,7 @@ pub(crate) fn check_bounds(components: &Components) -> Result<(), RejectedValue>
             }
         }
     }
-    let source = Source(components);
+    let source = Source(after);
     let in_bounds =
         |extent: Vec3| extent.min_element() >= SMALLEST_EXTENT && extent.max_element() <= LARGEST;
     let bounds = format!("between {SMALLEST_EXTENT} and {LARGEST} on every axis");
@@ -187,10 +210,101 @@ pub(crate) fn check_bounds(components: &Components) -> Result<(), RejectedValue>
     Ok(())
 }
 
+/// Writes the changes into a live entity, or returns false if only a rebuilt one can hold them. A
+/// rebuilt entity reports the contacts it already had as new ones, so it is the last resort.
+pub(crate) fn update(
+    entity: &mut EntityWorldMut,
+    schema: &Components,
+    before: &Components,
+    after: &Components,
+) -> bool {
+    let mut changes = Vec::new();
+    for component in schema.keys() {
+        let (old, new) = match (before.get(component), after.get(component)) {
+            (None, None) => continue,
+            (Some(old), Some(new)) => (old, new),
+            _ => return false,
+        };
+        for (field, value) in new.iter().filter(|(field, it)| old.get(*field) != Some(it)) {
+            changes.push(match (component.as_str(), field.as_str(), value) {
+                ("Controller", "jump", ComponentValue::Float(it)) => Live::Jump(*it),
+                ("Controller", "speed", ComponentValue::Float(it)) => Live::Speed(*it),
+                ("RigidBody", "spin", ComponentValue::Vec3(it)) => Live::Spin(vector(*it)),
+                ("RigidBody", "vel", ComponentValue::Vec3(it)) => Live::Vel(vector(*it)),
+                ("Transform", "pos", ComponentValue::Vec3(it)) => Live::Pos(vector(*it)),
+                ("Transform", "rot", ComponentValue::Vec3(it)) => Live::Rot(vector(*it)),
+                _ => return false,
+            });
+        }
+    }
+    for change in changes {
+        match change {
+            Live::Jump(jump) => modify(entity, |it: &mut Controller| it.jump = jump),
+            Live::Speed(speed) => modify(entity, |it: &mut Controller| it.speed = speed),
+            Live::Spin(spin) => modify(entity, |it: &mut AngularVelocity| it.0 = spin),
+            Live::Vel(vel) => modify(entity, |it: &mut LinearVelocity| it.0 = vel),
+            Live::Pos(pos) => {
+                modify(entity, |it: &mut Transform| it.translation = pos);
+                modify(entity, |it: &mut Position| it.0 = pos);
+                wake_neighbours(entity);
+            }
+            Live::Rot(degrees) => {
+                let rotation = quaternion(degrees);
+                modify(entity, |it: &mut Transform| it.rotation = rotation);
+                modify(entity, |it: &mut Rotation| it.0 = rotation);
+                entity.insert(Euler { degrees, rotation });
+                wake_neighbours(entity);
+            }
+        }
+    }
+    entity.insert(gameplay(schema, after));
+    true
+}
+
+/// avian3d wakes a sleeping body that is moved, but not the ones that were resting on it.
+fn wake_neighbours(entity: &mut EntityWorldMut) {
+    let id = entity.id();
+    entity.world_scope(|world| {
+        let contacts = world.resource::<ContactGraph>();
+        let islands = contacts
+            .entities_colliding_with(id)
+            .filter_map(|it| Some(world.get::<BodyIslandNode>(it)?.island_id()))
+            .collect();
+        WakeIslands(islands).apply(world);
+    });
+}
+
+/// A change that avian3d picks up by itself on the next step.
+enum Live {
+    Jump(f32),
+    Speed(f32),
+    Spin(Vec3),
+    Vel(Vec3),
+    Pos(Vec3),
+    Rot(Vec3),
+}
+
+fn modify<T: Component<Mutability = Mutable>>(
+    entity: &mut EntityWorldMut,
+    change: impl FnOnce(&mut T),
+) {
+    if let Some(mut component) = entity.get_mut::<T>() {
+        change(&mut component);
+    }
+}
+
+fn gameplay(schema: &Components, components: &Components) -> Gameplay {
+    let own = components
+        .iter()
+        .filter(|(name, _)| !schema.contains_key(*name));
+    Gameplay(own.map(|(name, it)| (name.clone(), it.clone())).collect())
+}
+
 /// Creates an entity, or nothing at all if any value is rejected. Adds the components that others
 /// require: a body and a collider need a place, and a controller needs a body.
 pub(crate) fn spawn(
     world: &mut World,
+    schema: &Components,
     id: EntityId,
     components: &Components,
 ) -> Result<Entity, RejectedValue> {
@@ -215,7 +329,7 @@ pub(crate) fn spawn(
         place.get_or_insert_with(|| at_rest(Transform::IDENTITY, Vec3::ZERO));
     }
 
-    let mut entity = world.spawn(Id(id));
+    let mut entity = world.spawn((Id(id), gameplay(schema, components)));
     if let Some((transform, euler)) = place {
         entity.insert((transform, euler));
         if shape.is_some() || body.is_some() {
@@ -249,13 +363,17 @@ pub(crate) fn spawn(
 fn transform(it: Fields) -> Result<(Transform, Euler), RejectedValue> {
     let scale = it.vec3("scale")?;
     let degrees = it.vec3("rot")?;
-    let [x, y, z] = degrees.map(f32::to_radians).to_array();
     let transform = Transform {
         translation: it.vec3("pos")?,
-        rotation: Quat::from_euler(EulerRot::YXZ, y, x, z),
+        rotation: quaternion(degrees),
         scale,
     };
     Ok(at_rest(transform, degrees))
+}
+
+fn quaternion(degrees: Vec3) -> Quat {
+    let [x, y, z] = degrees.map(f32::to_radians).to_array();
+    Quat::from_euler(EulerRot::YXZ, y, x, z)
 }
 
 fn at_rest(transform: Transform, degrees: Vec3) -> (Transform, Euler) {

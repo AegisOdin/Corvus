@@ -10,6 +10,7 @@ use std::{
 /// Sends the commands and returns one response per command, without the blank line that ends it.
 fn talk(commands: &[&str]) -> Vec<String> {
     let mut corvus = Command::new(env!("CARGO_BIN_EXE_corvus"))
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -56,6 +57,29 @@ fn readme_session_is_real() {
         actual.trim_end() == session.trim_end(),
         "the README session now produces:\n{actual}"
     );
+}
+
+#[test]
+fn the_platformer_can_be_won_and_lost() {
+    let level: Vec<_> = include_str!("../../../examples/platformer.jsonl")
+        .lines()
+        .collect();
+    let play = |inputs: &str| {
+        let simulate = format!(
+            r#"{{"cmd":"simulate","frames":240,"seed":7,"inputs":[{inputs}],"watch":["Reached","Fell"]}}"#
+        );
+        let everything = r#"{"cmd":"query","select":["Transform.pos","Transform.rot"]}"#;
+        talk(&[&level[..], &[&simulate, everything]].concat()).split_off(level.len())
+    };
+    let won = play(r#"["MoveRight",0,240],["Jump",45,46]"#);
+    assert_eq!(won[0].matches("Reached(Goal)").count(), 1);
+    assert_eq!(won, play(r#"["MoveRight",0,240],["Jump",45,46]"#));
+
+    // Without a jump the crate is in the way.
+    assert_eq!(play(r#"["MoveRight",0,240]"#)[0], "");
+
+    let lost = play(r#"["MoveLeft",0,240]"#);
+    assert!(lost[0].ends_with("\tFell(2)\n"), "{lost:?}");
 }
 
 #[test]
