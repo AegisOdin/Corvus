@@ -1,6 +1,7 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, fmt};
 
 use serde::Deserialize;
+use serde_json::{Value, json};
 
 use crate::value::{ComponentValue, EntityId, FieldPath, SnapshotId, Vec3};
 
@@ -142,6 +143,22 @@ pub struct Simulation {
     /// Names of the events to report. Required, so that nobody mistakes an unwatched run for an
     /// uneventful one. An unknown name matches nothing: scripts invent signal names as they run.
     pub watch: Vec<String>,
+}
+
+/// The line of JSONL that asks for this run.
+impl fmt::Display for Simulation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let inputs = self.inputs.iter();
+        let inputs = inputs.map(|it| json!([it.action, it.from, it.until]));
+        write!(
+            f,
+            r#"{{"cmd":"simulate","frames":{},"seed":{},"inputs":{},"watch":{}}}"#,
+            self.frames,
+            self.seed,
+            Value::from_iter(inputs),
+            json!(self.watch)
+        )
+    }
 }
 
 /// Plays the level once per variant, each time from the current world, and leaves the world as it is.

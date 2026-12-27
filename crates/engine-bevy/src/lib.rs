@@ -6,6 +6,10 @@ mod models;
 mod render;
 mod simulation;
 mod sounds;
+#[cfg_attr(all(target_os = "linux", not(feature = "alsa")), path = "silence.rs")]
+mod speakers;
+mod stage;
+mod window;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -21,6 +25,8 @@ use engine_protocol::{
 
 use components::{Stored, neutral, vector};
 use render::Studio;
+
+pub use window::{Keys, WindowError, show};
 
 pub struct BevyBackend {
     schema: Components,

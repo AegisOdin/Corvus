@@ -5,6 +5,7 @@ mod error;
 mod ports;
 mod run;
 mod scene;
+mod session;
 mod state;
 mod world;
 
@@ -14,5 +15,6 @@ pub use ports::{
     AssetError, AssetStore, Breakdown, Frame, RejectedEntity, RejectedValue, RenderError, Renderer,
     ScriptError, ScriptRuntime, SimulationRunner, Source, WorldBackend,
 };
+pub use session::Session;
 pub use state::{WorldState, diff};
 pub use world::World;

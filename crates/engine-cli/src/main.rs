@@ -1,4 +1,11 @@
-use std::io::{self, BufRead, Write};
+mod play;
+
+use std::{
+    env,
+    error::Error,
+    io::{self, BufRead, Write},
+    process::ExitCode,
+};
 
 use engine_bevy::BevyBackend;
 use engine_core::Engine;
@@ -10,7 +17,41 @@ use mimalloc::MiMalloc;
 #[global_allocator]
 static ALLOCATOR: MiMalloc = MiMalloc;
 
-fn main() -> io::Result<()> {
+const USAGE: &str = "\
+usage: corvus
+           answers the commands that come in through stdin
+       corvus run --windowed [--seed NUMBER] [--key KEY=ACTION]... SCENE
+           opens a saved level in a window";
+
+fn main() -> ExitCode {
+    // `args` would panic on one that is not Unicode.
+    let arguments = env::args_os().skip(1);
+    let arguments: Vec<_> = arguments
+        .map(|it| it.to_string_lossy().into_owned())
+        .collect();
+    let result: Result<(), Box<dyn Error>> = match &arguments[..] {
+        [] => serve().map_err(Into::into),
+        [command, options @ ..] if command == "run" => match play::Options::parse(options) {
+            Ok(options) => play::run(options),
+            Err(problem) => return misused(&problem),
+        },
+        _ => return misused(&format!("unknown arguments: {}", arguments.join(" "))),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn misused(problem: &str) -> ExitCode {
+    eprintln!("{problem}\n{USAGE}");
+    ExitCode::from(2)
+}
+
+fn serve() -> io::Result<()> {
     let mut engine = Engine::new(BevyBackend::default(), LuauRuntime::default());
     let mut output = io::stdout().lock();
     for line in io::stdin().lock().lines() {

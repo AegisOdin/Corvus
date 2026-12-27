@@ -9,9 +9,9 @@ nothing about Bevy. Everything that could be replaced plugs in from the outside.
 | --- | --- | --- |
 | `engine-protocol` | Commands, responses, diffs, traces, and neutral types such as `Vec3`, `EntityId` and `ComponentValue` | none |
 | `engine-core` | Ports (traits) and domain rules: snapshot and rollback, gameplay components, validation, scene files | `engine-protocol` |
-| `engine-bevy` | World, physics, rendering and assets on Bevy and avian3d | `engine-core`, `engine-protocol` |
+| `engine-bevy` | World, physics, rendering, assets and the window on Bevy and avian3d | `engine-core`, `engine-protocol` |
 | `engine-scripting` | Luau runtime, sandbox and the functions scripts call | `engine-core`, `engine-protocol` |
-| `engine-cli` | The `corvus` binary: stdio and MCP transports, and the wiring between adapters | all of the above |
+| `engine-cli` | The `corvus` binary: stdio and MCP transports, `corvus run`, and the wiring between adapters | all of the above |
 
 `crates/engine-cli/tests/architecture.rs` checks this table against the manifests, and checks that
 only `engine-bevy` depends on Bevy, avian3d or wgpu. It reads manifests, so it cannot see a Bevy type
@@ -80,10 +80,14 @@ frame loop live in `engine-core`, so a new backend inherits them. Scripts reach 
   one before the first `capture`.
 - **Rendering cannot reach the simulation.** `Renderer` gets a copy of the world. `engine-bevy` draws it
   in a second `App`, kept from one capture to the next, and the `App` that simulates has no render plugin.
-- **Only assignments, `load` and pictures read assets.** `World` asks `AssetStore` when a command or
-  a script assigns `Model.path`, and `load` asks for every model of a scene. Whatever else touches
-  the entity, a run and a rollback included, handles the path as text. A run therefore depends on a
-  file only if one of its scripts assigns it, and then only on whether it is good.
+- **A game in a window is a run like any other.** `engine-core::Session` plays one frame at a time with the
+  same code as `simulate`, and remembers which actions were held. The window lives in `engine-bevy`, but it
+  only calls a function with those actions 60 times per second and shows the world that comes back. How
+  fast the machine draws decides when a step happens, never what happens in it.
+- **Only assignments, `load`, pictures and windows read assets.** `World` asks `AssetStore` when a
+  command or a script assigns `Model.path`, and `load` asks for every model of a scene. Whatever else
+  touches the entity, a run and a rollback included, handles the path as text. A run therefore
+  depends on a file only if one of its scripts assigns it, and then only on whether it is good.
 - **Nothing decodes a mesh before a picture needs it.** To check a model, `engine-bevy` packs it into one
   GLB in memory with all the files it refers to, which finds what is missing or does not fit. It reads
   no more of the content than the indices of the triangles and the headers of the images. A capture does

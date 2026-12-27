@@ -36,59 +36,24 @@ impl Setup<'_> {
     ) -> Result<Trace, EngineError> {
         scripts.begin(self.scripts, seed)?;
         backend.begin(self.world)?;
-        let mut trace = Vec::new();
+        let mut trace = Trace::default();
         for frame in 0..self.frames {
             let held = inputs
                 .iter()
                 .filter(|span| (span.from..span.until).contains(&frame))
                 .map(|span| span.action.as_str())
                 .collect();
-            let mut events = Vec::new();
-            let result = self.step(backend, scripts, frame, &held, &mut events);
-            let events = events.into_iter().filter(&is_watched);
-            trace.extend(events.map(|event| TraceEvent { frame, event }));
-            if let Err(error) = result {
-                return Ok(Trace {
-                    events: trace,
-                    failure: Some(Failure {
-                        code: error.code(),
-                        message: format!("frame {frame}: {error}"),
-                    }),
-                });
+            let step = step(backend, scripts, self.schema, frame, &held);
+            let events = step.events.into_iter();
+            trace
+                .events
+                .extend(events.filter(|it| is_watched(&it.event)));
+            if step.failure.is_some() {
+                trace.failure = step.failure;
+                break;
             }
         }
-        Ok(Trace {
-            events: trace,
-            failure: None,
-        })
-    }
-
-    fn step<B: WorldBackend + SimulationRunner, S: ScriptRuntime>(
-        &self,
-        backend: &mut B,
-        scripts: &mut S,
-        number: u32,
-        held: &BTreeSet<&str>,
-        events: &mut Vec<Event>,
-    ) -> Result<(), EngineError> {
-        scripts.update(Frame {
-            number,
-            world: World::new(backend, self.schema),
-            held,
-            events,
-        })?;
-        let contacts = backend.step(held)?;
-        events.extend_from_slice(&contacts);
-        scripts.react(
-            Frame {
-                number,
-                world: World::new(backend, self.schema),
-                held,
-                events,
-            },
-            &contacts,
-        )?;
-        Ok(())
+        Ok(trace)
     }
 
     /// Returns the traces in the order of the variants. A script with a mistake cannot start any of
@@ -155,6 +120,46 @@ impl Setup<'_> {
             })
         });
         Ok(traces.collect())
+    }
+}
+
+/// Plays one frame of a run and returns everything that happened in it.
+pub(crate) fn step<B: WorldBackend + SimulationRunner, S: ScriptRuntime>(
+    backend: &mut B,
+    scripts: &mut S,
+    schema: &Components,
+    frame: u32,
+    held: &BTreeSet<&str>,
+) -> Trace {
+    let mut events = Vec::new();
+    let mut play = || {
+        scripts.update(Frame {
+            number: frame,
+            world: World::new(backend, schema),
+            held,
+            events: &mut events,
+        })?;
+        let contacts = backend.step(held)?;
+        events.extend_from_slice(&contacts);
+        scripts.react(
+            Frame {
+                number: frame,
+                world: World::new(backend, schema),
+                held,
+                events: &mut events,
+            },
+            &contacts,
+        )?;
+        Ok(())
+    };
+    let failure = play().err().map(|error: EngineError| Failure {
+        code: error.code(),
+        message: format!("frame {frame}: {error}"),
+    });
+    let events = events.into_iter().map(|event| TraceEvent { frame, event });
+    Trace {
+        events: events.collect(),
+        failure,
     }
 }
 
