@@ -88,6 +88,8 @@ pub enum Event {
     Trigger(EntityId, EntityId),
     /// Raised by gameplay code, such as `Reached(Goal)`.
     Signal { name: String, argument: String },
+    /// A script played the sound file at this path.
+    Sound(String),
     /// Debug output of a script. Always reported, because someone asked for it in the code.
     Print(String),
 }
@@ -99,6 +101,7 @@ impl Event {
             Self::Collision(..) => "Collision",
             Self::Trigger(..) => "Trigger",
             Self::Signal { name, .. } => name,
+            Self::Sound(_) => "Sound",
             Self::Print(_) => "print",
         }
     }
@@ -226,6 +229,7 @@ impl fmt::Display for Event {
                 write!(f, "{}({a},{b})", self.name())
             }
             Self::Signal { name, argument } => write_call(f, name, argument),
+            Self::Sound(path) => write_call(f, self.name(), path),
             Self::Print(text) => {
                 f.write_str("print\t")?;
                 write_escaped(f, text)

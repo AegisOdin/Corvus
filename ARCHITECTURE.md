@@ -27,7 +27,7 @@ The traits live in `crates/engine-core/src/ports.rs`, with their contracts in th
 | `SimulationRunner` | Start a run from a `WorldState`, advance one 1/60 s step with the held actions and return its events | `engine-bevy` |
 | `ScriptRuntime` | Read gameplay scripts, restart them for each run, call them around each step | `engine-scripting` |
 | `Renderer` | Draw a `WorldState` to a PNG file | `engine-bevy` |
-| `AssetStore` | Tell whether the files that components name can be used | `engine-bevy` |
+| `AssetStore` | Tell whether the files that components and scripts name can be used | `engine-bevy` |
 
 All but `ScriptRuntime` have a second, tiny implementation in `crates/engine-core/tests/engine/memory.rs`,
 which can draw nothing and says so. Read it first if you plan to write a backend. `ScriptRuntime` has one

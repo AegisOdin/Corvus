@@ -264,6 +264,7 @@ fn eventful_run() -> Trace {
                 argument: "Goal".into(),
             },
         ),
+        (48, Event::Sound("sounds/win.ogg".into())),
         (60, Event::Print("two\nlines".into())),
     ];
     Trace {
