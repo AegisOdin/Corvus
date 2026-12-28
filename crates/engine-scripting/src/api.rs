@@ -1,4 +1,4 @@
-//! The functions that scripts call: `world.*`, `held`, `signal` and `print`.
+//! The functions that scripts call: `world.*`, `held`, `signal`, `sound` and `print`.
 
 use std::{
     cell::{Cell, RefCell},
@@ -206,10 +206,24 @@ pub(crate) fn table(lua: &Lua, gate: &Gate, budget: &Budget) -> mlua::Result<Tab
         move |frame, (name, argument): (Arg<String>, Arg<Option<String>>)| {
             let (name, argument) = (name.0?, argument.0?.unwrap_or_default());
             signals.spend(EVENT_COST)?;
+            if Event::RESERVED.contains(&name.as_str()) {
+                return Err(Error::runtime(format!(
+                    "{name} is an event of the engine, give the signal a name other than {}",
+                    Event::RESERVED.join(", ")
+                )));
+            }
             frame.events.push(Event::Signal { name, argument });
             Ok(())
         },
     )?;
+    let sounds = budget.clone();
+    bind(lua, gate, &api, "sound", move |frame, path: Arg<String>| {
+        let path = path.0?;
+        sounds.spend(EVENT_COST)?;
+        frame.world.check_sound(&path).map_err(Error::runtime)?;
+        frame.events.push(Event::Sound(path));
+        Ok(())
+    })?;
     let prints = budget.clone();
     // This also hides Luau's own `print`, which would write into the middle of a response.
     bind(

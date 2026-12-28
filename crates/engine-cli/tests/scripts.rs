@@ -6,7 +6,7 @@ use std::{fs, path::PathBuf, time::Instant};
 
 use engine_bevy::BevyBackend;
 use engine_core::ScriptRuntime;
-use engine_protocol::Command;
+use engine_protocol::{Command, Event};
 use engine_scripting::LuauRuntime;
 
 type Engine = engine_core::Engine<BevyBackend, LuauRuntime>;
@@ -262,6 +262,7 @@ fn mistakes_are_explained_where_they_happen() {
             "world.set(2, 'Model.path', 'no/crate.glb')",
             "no/crate.glb: does not exist",
         ),
+        ("sound('no/win.ogg')", "no/win.ogg: does not exist"),
         (
             "world.spawn({ Model = {} })",
             "Model.path: must name a .glb or .gltf file",
@@ -289,6 +290,100 @@ fn mistakes_are_explained_where_they_happen() {
             file.path()
         );
         assert_eq!(run(&mut engine, &[&simulate(3, 0)]), expected, "{source}");
+    }
+}
+
+#[test]
+fn a_sound_is_an_event_on_the_frame_that_plays_it() {
+    let sound = |name: &str, content: &[u8]| {
+        let path = format!("{}/{name}", env!("CARGO_TARGET_TMPDIR")).replace('\\', "/");
+        fs::write(&path, content).unwrap();
+        path
+    };
+    let wav = sound("hit.wav", b"RIFF\x24\0\0\0WAVEfmt ");
+    let page = [&b"OggS"[..], &[0; 24]].concat();
+    let ogg = sound("win.ogg", &[&page, &b"\x01vorbis"[..]].concat());
+    let file = File::new(
+        "sounds.luau",
+        &format!(
+            "function update(dt, frame) if frame == 7 then sound('{ogg}') end end
+            function on_collision() sound('{wav}') end"
+        ),
+    );
+    let mut engine = scene(&file);
+    let mut play = |watch: &str| {
+        let simulate = format!(r#"{{"cmd":"simulate","frames":10,"watch":[{watch}]}}"#);
+        run(&mut engine, &[&simulate])
+    };
+    assert_eq!(play(""), "");
+    assert_eq!(
+        play(r#""Sound""#),
+        format!("0\tSound({wav})\n7\tSound({ogg})")
+    );
+
+    // Ogg files may also hold Opus, which starts another way.
+    let opus = sound("opus.ogg", &[&page, &b"OpusHead"[..]].concat());
+    let folder = env!("CARGO_TARGET_TMPDIR").replace('\\', "/");
+    let mut cases = vec![
+        (opus, "is neither a WAV nor an Ogg Vorbis file"),
+        (
+            sound("empty.wav", b""),
+            "is neither a WAV nor an Ogg Vorbis file",
+        ),
+        (folder, "is not a file"),
+    ];
+    if cfg!(windows) {
+        let far = "//localhost/share/win.ogg".to_owned();
+        cases.push((far, "must be on a disk of this machine"));
+    }
+    for (path, reason) in cases {
+        file.write(&format!("function update() sound('{path}') end"));
+        assert_eq!(
+            run(&mut engine, &[&simulate(3, 0)]),
+            format!(
+                "!\tscript_error\tframe 0: {}:1: {path}: {reason}",
+                file.path()
+            )
+        );
+    }
+}
+
+#[test]
+fn a_signal_cannot_pass_for_an_event_of_the_engine() {
+    let wav = format!("{}/real.wav", env!("CARGO_TARGET_TMPDIR")).replace('\\', "/");
+    fs::write(&wav, b"RIFF\x24\0\0\0WAVEfmt ").unwrap();
+    let file = File::new("names.luau", "");
+    let mut engine = scene(&file);
+    let mut play = |call: &str| {
+        file.write(&format!("function update() {call} end"));
+        let simulate = r#"{"cmd":"simulate","frames":1,"watch":["Sound","Hit"]}"#;
+        run(&mut engine, &[simulate])
+    };
+    let failure = |reason: &str| {
+        let path = file.path();
+        format!("!\tscript_error\tframe 0: {path}:1: {reason}")
+    };
+
+    assert_eq!(play(&format!("sound('{wav}')")), format!("0\tSound({wav})"));
+    assert_eq!(
+        play("sound('no/hit.wav')"),
+        failure("no/hit.wav: does not exist")
+    );
+    for path in [&*wav, "no/hit.wav"] {
+        assert_eq!(
+            play(&format!("signal('Hit', '{path}')")),
+            format!("0\tHit({path})")
+        );
+        for name in Event::RESERVED {
+            assert_eq!(
+                play(&format!("signal('{name}', '{path}')")),
+                failure(&format!(
+                    "{name} is an event of the engine, give the signal a name other than \
+                     Collision, Trigger, Sound, print"
+                ))
+            );
+        }
+        assert_eq!(play(&format!("pcall(signal, 'Sound', '{path}')")), "");
     }
 }
 

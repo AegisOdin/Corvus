@@ -2,10 +2,9 @@
 
 use std::{
     borrow::Cow,
-    fs,
-    io::{Cursor, ErrorKind},
+    io::Cursor,
     mem,
-    path::{Component, Path, Prefix},
+    path::{Component, Path},
 };
 
 use base64::{Engine, prelude::BASE64_STANDARD};
@@ -26,6 +25,8 @@ use engine_core::AssetError;
 use image::{ImageFormat, ImageReader};
 use percent_encoding::percent_decode_str;
 
+use crate::files;
+
 /// How deep the nodes of a scene may nest. Bevy follows them by recursion, and in a debug build the
 /// stack of the main thread ends at about 100.
 const DEEPEST: usize = 64;
@@ -43,13 +44,8 @@ pub(crate) fn read(path: &str) -> Result<Vec<u8>, AssetError> {
 }
 
 fn pack(path: &Path) -> Result<Vec<u8>, String> {
-    // Scripts may come from strangers too, and have no other way to the network.
-    if let Some(Component::Prefix(prefix)) = path.components().next()
-        && !matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
-    {
-        return Err("must be on a disk of this machine".to_owned());
-    }
-    let Gltf { document, blob } = parse(&content(path)?)?;
+    files::check_place(path)?;
+    let Gltf { document, blob } = parse(&files::read(path)?)?;
     let folder = path.parent().unwrap_or(path);
     let mut data = Vec::new();
     let mut starts = Vec::new();
@@ -302,18 +298,7 @@ fn fetch(folder: &Path, uri: &str) -> Result<Vec<u8>, String> {
     if matches!(first, Some(Component::Prefix(_) | Component::RootDir)) {
         return Err(format!("{name}: must be a relative path"));
     }
-    content(&folder.join(&*name)).map_err(|reason| format!("{name}: {reason}"))
-}
-
-/// Reading a device, such as `/dev/stdin`, might never end.
-fn content(path: &Path) -> Result<Vec<u8>, String> {
-    let content =
-        fs::metadata(path).and_then(|it| it.is_file().then(|| fs::read(path)).transpose());
-    match content {
-        Ok(content) => content.ok_or_else(|| "is not a file".to_owned()),
-        Err(error) if error.kind() == ErrorKind::NotFound => Err("does not exist".to_owned()),
-        Err(error) => Err(error.to_string()),
-    }
+    files::read(&folder.join(&*name)).map_err(|reason| format!("{name}: {reason}"))
 }
 
 /// The gltf crate only checks that indices exist. What is empty or lies out of range makes bevy panic,

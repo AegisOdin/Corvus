@@ -155,13 +155,17 @@ function on_trigger(sensor, body) end -- a body entered a sensor
 | `world.despawn(id)` | |
 | `world.raycast(from, dir, max, ignore)` | Id, distance and point of the nearest solid, or `nil`. The last two are optional: how far to look, and the id of an entity that the ray passes through |
 | `held("Jump")` | Whether the input is held in this frame |
-| `signal("Reached", "Goal")` | Adds `Reached(Goal)` to the trace of whoever watches `Reached` |
+| `signal("Reached", "Goal")` | Adds `Reached(Goal)` to the trace of whoever watches `Reached`. Fails with the names of the engine's own events: `Collision`, `Trigger`, `Sound` and `print` |
+| `sound("sounds/win.ogg")` | Plays a WAV or Ogg Vorbis file, and adds `Sound(sounds/win.ogg)` to the trace of whoever watches `Sound` |
 | `print(...)` | Always added to the trace |
 
 Scripts keep nothing between runs. State that must last, or that another script needs, belongs in a
 component, where `query`, `diff` and `rollback` see it too. `math.random` follows the seed of the run.
-There is no access to files, the network or the clock, except that setting `Model.path` fails if the file
-is not a good model. A script that fails stops the run on that frame and leaves the world as it was then.
+There is no access to files, the network or the clock, except that setting `Model.path` and calling `sound`
+fail if the file is missing or of another kind. A script that fails stops the run on that frame and leaves
+the world as it was then.
+
+Runs are silent. Watch `Sound` to test that a sound would play, and on which frame.
 
 Runs repeat exactly as long as scripts avoid memory addresses: do not call `tostring` on a table, and do
 not loop with `pairs` over a table that has tables or functions as keys.

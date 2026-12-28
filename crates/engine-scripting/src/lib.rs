@@ -109,7 +109,7 @@ impl ScriptRuntime for LuauRuntime {
             contacts.iter().try_for_each(|contact| match contact {
                 Event::Collision(a, b) => script.call("on_collision", (a.0, b.0)),
                 Event::Trigger(sensor, body) => script.call("on_trigger", (sensor.0, body.0)),
-                Event::Signal { .. } | Event::Print(_) => Ok(()),
+                Event::Signal { .. } | Event::Sound(_) | Event::Print(_) => Ok(()),
             })
         })
     }

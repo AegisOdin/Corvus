@@ -175,10 +175,14 @@ pub struct AssetError {
     pub reason: String,
 }
 
-/// The files that components name, relative to the directory where the engine runs.
+/// The files that components and scripts name, relative to the directory where the engine runs.
 pub trait AssetStore {
     /// Finds out whether the file at `path`, and every other file that it refers to, can be shown as
     /// a model. Called when somebody assigns `Model.path`, and at no other time: runs and rollbacks
     /// must not depend on what is on the disk. Leaves the expensive decoding to [`Renderer::draw`].
     fn check_model(&self, path: &str) -> Result<(), AssetError>;
+
+    /// Finds out whether the file at `path` is a sound. Called whenever a script plays one, so it should
+    /// look no further than it takes to recognize the format.
+    fn check_sound(&self, path: &str) -> Result<(), AssetError>;
 }

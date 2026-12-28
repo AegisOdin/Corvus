@@ -144,6 +144,11 @@ impl<'a> World<'a> {
         Ok(self.backend.check_model(path)?)
     }
 
+    /// Nobody hears a headless run, so a missing sound has to be an error.
+    pub fn check_sound(&self, path: &str) -> Result<(), EngineError> {
+        Ok(self.backend.check_sound(path)?)
+    }
+
     pub fn despawn(&mut self, id: EntityId) -> Result<(), EngineError> {
         self.read(id)?;
         self.backend.despawn(id);

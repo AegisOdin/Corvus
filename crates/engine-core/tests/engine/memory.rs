@@ -252,15 +252,23 @@ impl Renderer for MemoryBackend {
     }
 }
 
-/// There is only one file.
+/// There is one file of each kind.
 impl AssetStore for MemoryBackend {
     fn check_model(&self, path: &str) -> Result<(), AssetError> {
-        if path == "crate.glb" {
-            return Ok(());
-        }
-        Err(AssetError {
-            path: path.into(),
-            reason: "does not exist".into(),
-        })
+        only("crate.glb", path)
     }
+
+    fn check_sound(&self, path: &str) -> Result<(), AssetError> {
+        only("win.ogg", path)
+    }
+}
+
+fn only(file: &str, path: &str) -> Result<(), AssetError> {
+    if path == file {
+        return Ok(());
+    }
+    Err(AssetError {
+        path: path.into(),
+        reason: "does not exist".into(),
+    })
 }

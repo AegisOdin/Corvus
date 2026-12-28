@@ -1,9 +1,11 @@
 //! Bevy adapter for the `engine-core` ports. Its public API must not expose Bevy types.
 
 mod components;
+mod files;
 mod models;
 mod render;
 mod simulation;
+mod sounds;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -258,5 +260,9 @@ impl Renderer for BevyBackend {
 impl AssetStore for BevyBackend {
     fn check_model(&self, path: &str) -> Result<(), AssetError> {
         models::read(path).map(drop)
+    }
+
+    fn check_sound(&self, path: &str) -> Result<(), AssetError> {
+        sounds::check(path)
     }
 }

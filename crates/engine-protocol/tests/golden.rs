@@ -264,6 +264,7 @@ fn eventful_run() -> Trace {
                 argument: "Goal".into(),
             },
         ),
+        (48, Event::Sound("sounds/win.ogg".into())),
         (60, Event::Print("two\nlines".into())),
     ];
     Trace {
@@ -275,6 +276,14 @@ fn eventful_run() -> Trace {
             message: "frame 60: rules.luau:3: attempt to index nil".into(),
         }),
     }
+}
+
+#[test]
+fn only_signals_have_names_that_are_not_reserved() {
+    let mut events = eventful_run().events;
+    events.retain(|it| !matches!(it.event, Event::Signal { .. }));
+    let names: Vec<_> = events.iter().map(|it| it.event.name()).collect();
+    assert_eq!(names, Event::RESERVED);
 }
 
 #[test]
