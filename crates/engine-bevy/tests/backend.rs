@@ -536,6 +536,27 @@ fn rejected_values_explain_themselves_and_change_nothing() {
 }
 
 #[test]
+fn physics_sees_a_scaled_collider_where_a_script_puts_it() {
+    let script = Edit(Some(|frame, mut world: World| {
+        if frame == 1 {
+            write(&mut world, 1, "Transform.pos", vec3(0.0, -0.5, 0.0));
+            write(&mut world, 1, "Transform.rot", vec3(0.0, 90.0, 0.0));
+        }
+    }));
+    let mut level = Engine::new(BevyBackend::default(), script);
+    let trace = run(
+        &mut level,
+        &[
+            r#"{"cmd":"spawn","add":["Collider"],"fields":{"Transform.scale":[1,1,6],"Transform.pos":[10,0,0]}}"#,
+            r#"{"cmd":"spawn","add":["RigidBody","Collider"],"fields":{"Transform.pos":[2,0.5,0]}}"#,
+            r#"{"cmd":"simulate","frames":60,"watch":["Collision"]}"#,
+        ],
+    );
+    assert_eq!(trace, "1\tCollision(1,2)");
+    assert!((number(&level, 2, "Transform", "pos", 1) - 0.5).abs() < 0.01);
+}
+
+#[test]
 fn editing_a_run_wakes_whatever_it_affects() {
     let edits: [(&str, &str, EditWorld); 10] = [
         ("push the crate", "static", |world| {

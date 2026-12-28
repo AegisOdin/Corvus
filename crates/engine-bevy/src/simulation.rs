@@ -4,18 +4,18 @@ use avian3d::{
     collision::collider::contact_query,
     dynamics::{joints::JointPlugin, rigid_body::forces::ForcePlugin},
     interpolation::PhysicsInterpolationPlugin,
+    physics_transform::PhysicsTransformConfig,
     prelude::{
-        AngularVelocity, Collider, CollisionStart, LinearVelocity, PhysicsPlugins, RigidBody,
-        Sensor, SpatialQueryPlugin, SpeculativeCcd,
+        AngularVelocity, Collider, ColliderTransformPlugin, CollisionStart, LinearVelocity,
+        PhysicsPlugins, PhysicsSystems, RigidBody, Sensor, SpatialQueryPlugin, SpeculativeCcd,
     },
 };
 use bevy::{
-    app::FixedMain,
     ecs::message::message_update_system,
     prelude::{
-        App, Changed, Commands, Entity, Fixed, FixedFirst, FixedLast, FixedUpdate, Has,
-        IntoScheduleConfigs, Messages, MinimalPlugins, PluginGroup, Query, Res, ResMut, Resource,
-        Time, Transform, Vec3, Without, World,
+        App, Changed, Commands, Entity, Fixed, FixedPostUpdate, Has, IntoScheduleConfigs, Messages,
+        MinimalPlugins, PluginGroup, Query, Res, ResMut, Resource, Time, Transform, Vec3, Without,
+        World,
     },
 };
 use engine_core::Breakdown;
@@ -44,25 +44,37 @@ pub(crate) fn app() -> App {
     // walks the colliders itself.
     let physics = PhysicsPlugins::default()
         .build()
+        .disable::<ColliderTransformPlugin>()
         .disable::<ForcePlugin>()
         .disable::<JointPlugin>()
         .disable::<PhysicsInterpolationPlugin>()
         .disable::<SpatialQueryPlugin>();
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, physics))
+        // Colliders have no parents. Spawns and edits already write Position and Rotation.
+        .insert_resource(PhysicsTransformConfig {
+            propagate_before_physics: false,
+            transform_to_position: false,
+            ..Default::default()
+        })
         .insert_resource(Time::<Fixed>::from_hz(STEPS_PER_SECOND))
         .init_resource::<Held>()
         .init_resource::<Broken>()
-        .add_systems(FixedFirst, message_update_system)
-        .add_systems(FixedUpdate, (drive_controllers, predict_contacts).chain())
-        .add_systems(FixedLast, detect_breakdown);
+        .add_systems(
+            FixedPostUpdate,
+            (
+                (message_update_system, drive_controllers, predict_contacts)
+                    .chain()
+                    .before(PhysicsSystems::First),
+                detect_breakdown.after(PhysicsSystems::Last),
+            ),
+        );
     app.finish();
     app.cleanup();
     app
 }
 
-/// Does what `App::update` would, but only runs the fixed schedules. The others have nothing to do in
-/// a simulation and still take a good part of the frame in a small level.
+/// Run the frame in Avian's schedule to avoid dispatching the rest of `FixedMain`.
 pub(crate) fn step(app: &mut App, held: &BTreeSet<&str>) -> Result<Vec<Event>, Breakdown> {
     let world = app.world_mut();
     world.resource_mut::<Held>().0 = held.iter().map(|&it| it.to_owned()).collect();
@@ -71,7 +83,7 @@ pub(crate) fn step(app: &mut App, held: &BTreeSet<&str>) -> Result<Vec<Event>, B
     fixed.advance_by(timestep);
     let time = fixed.as_generic();
     *world.resource_mut::<Time>() = time;
-    world.run_schedule(FixedMain);
+    world.run_schedule(FixedPostUpdate);
     world.clear_trackers();
     if let Some(id) = app.world().resource::<Broken>().0 {
         return Err(Breakdown(id));
@@ -201,7 +213,7 @@ fn rests_on(collider: &Collider, at: &Transform, ground: &Collider, ground_at: &
 
 #[cfg(test)]
 mod tests {
-    use avian3d::prelude::{CollisionEnd, CollisionEventsEnabled};
+    use avian3d::prelude::{CollisionEnd, CollisionEventsEnabled, Position};
 
     use super::*;
 
@@ -209,7 +221,7 @@ mod tests {
     fn a_long_run_keeps_no_old_messages_or_removals() {
         let mut app = app();
         let crate_at = |y, body: RigidBody| {
-            let place = Transform::from_xyz(0.0, y, 0.0);
+            let place = Position(Vec3::new(0.0, y, 0.0));
             let shape = Collider::cuboid(1.0, 1.0, 1.0);
             (body, shape, CollisionEventsEnabled, place)
         };
