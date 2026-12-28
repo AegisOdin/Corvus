@@ -5,8 +5,8 @@ protocol. Agents build, inspect, edit and playtest a game without a window or a 
 same game in a window and play it.
 
 > **Status: phase 4 of 5.** Agents can already build a level from primitives, script its rules in Luau
-> and playtest it with real physics over stdin and stdout. Rendering, assets, a window and MCP are still
-> missing. See the [roadmap](#roadmap).
+> and playtest it with real physics over stdin and stdout, and people can play it in a window. MCP is
+> still missing. See the [roadmap](#roadmap).
 
 ## Vision
 
@@ -41,8 +41,8 @@ flowchart TD
 ## Quick start
 
 You need [rustup](https://rustup.rs), which installs the pinned toolchain, and a C++ compiler for
-Luau (Visual Studio Build Tools on Windows, `g++` or `clang` elsewhere). Only [`capture`](#pictures)
-needs a GPU. From a clone, load the example level:
+Luau (Visual Studio Build Tools on Windows, `g++` or `clang` elsewhere). Only [`capture`](#pictures) and
+the [window](#playing-in-a-window) need a GPU. From a clone, load the example level:
 
 ```sh
 cat examples/platformer.jsonl | cargo run --release -p engine-cli
@@ -165,7 +165,8 @@ There is no access to files, the network or the clock, except that setting `Mode
 fail if the file is missing or of another kind. A script that fails stops the run on that frame and leaves
 the world as it was then.
 
-Runs are silent. Watch `Sound` to test that a sound would play, and on which frame.
+Only the [window](#playing-in-a-window) makes noise. Watch `Sound` to test that a sound would play, and on
+which frame.
 
 Runs repeat exactly as long as scripts avoid memory addresses: do not call `tostring` on a table, and do
 not loop with `pairs` over a table that has tables or functions as keys.
@@ -275,6 +276,41 @@ and the reason, and changes nothing:
 Files are read when a model is assigned, when a scene that shows it is loaded and when a picture is taken,
 and at no other time. An edited file shows in the next picture. If it broke in the meantime, or if it has
 damage that only drawing it reveals, `capture` answers with the same kind of error.
+
+## Playing in a window
+
+```sh
+cargo run --release -p engine-cli -- run --windowed examples/platformer.scene
+```
+
+This opens a saved [scene](#scenes) for a person to play, with the same scripts and the same steps of
+1/60 s as a headless run. The camera follows the first entity that has a `Controller`.
+
+| Keys | Action |
+| --- | --- |
+| Left and right arrows, `A` and `D` | `MoveLeft`, `MoveRight` |
+| Up and down arrows, `W` and `S` | `MoveForward`, `MoveBack` |
+| Space | `Jump` |
+
+`--key F=Fire` gives a key another action, which scripts see with `held("Fire")`. It may appear many times.
+Letters and digits stand for themselves, and other keys have the names that browsers use in
+[`KeyboardEvent.code`](https://developer.mozilla.org/en-US/docs/Web/API/UI_Events/Keyboard_event_code_values),
+such as `Enter` or `ShiftLeft`. `--seed 7` changes the seed, which is 0 otherwise.
+
+Events appear in the terminal as they happen, on stderr. When the game ends, `corvus` writes the commands
+that repeat it to stdout, so an agent can study what a person did:
+
+```text
+{"cmd":"load","path":"examples/platformer.scene"}
+{"cmd":"simulate","frames":259,"seed":0,"inputs":[["Jump",33,40],["MoveRight",4,169]],"watch":["Collision","Trigger","Reached"]}
+```
+
+The same build answers them with the same trace, as long as nobody edits the files of the level. A script
+that fails ends the game, as it ends a run. So does a sound that cannot be decoded, because it is damaged
+or because it is a WAV with a rare codec. A headless run does not notice that.
+
+On Linux the window needs X11 or XWayland, and it is silent unless you install the headers of ALSA
+(`libasound2-dev` and `pkg-config` on Debian and Ubuntu) and add `--features alsa` after `engine-cli`.
 
 ## Roadmap
 

@@ -1,0 +1,28 @@
+corvus scene 1
+
+script "examples/platformer.luau"
+
+define Goal
+define Player
+
+next-id 5
+
+entity 1
+  Collider sensor=false shape="cuboid" size=40,1,4
+  Transform pos=10,-0.5,0 rot=0,0,0 scale=1,1,1
+
+entity 2
+  Collider sensor=false shape="capsule" size=0.6,1.8,0.6
+  Controller jump=6.0 speed=5.0
+  Player
+  RigidBody kind="dynamic" spin=0,0,0 vel=0,0,0
+  Transform pos=0,0.9,0 rot=0,0,0 scale=1,1,1
+
+entity 3
+  Collider sensor=false shape="cuboid" size=1,1,1
+  Transform pos=6,0.5,0 rot=0,0,0 scale=1,1,1
+
+entity 4
+  Collider sensor=true shape="cuboid" size=1,2,4
+  Goal
+  Transform pos=12,1,0 rot=0,0,0 scale=1,1,1

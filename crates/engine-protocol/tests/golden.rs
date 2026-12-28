@@ -158,6 +158,15 @@ fn commands_parse() {
 }
 
 #[test]
+fn a_run_can_be_written_down_as_a_command() {
+    let line = r#"{"cmd":"simulate","frames":120,"seed":18446744073709551615,"inputs":[["MoveRight",0,120],["\"é\"",45,46]],"watch":["Reached","\\"]}"#;
+    let Command::Simulate(simulation) = Command::parse(line).unwrap() else {
+        panic!("not a run");
+    };
+    assert_eq!(simulation.to_string(), line);
+}
+
+#[test]
 fn malformed_commands_explain_themselves() {
     let messages: String = include_str!("golden/rejected.jsonl")
         .lines()

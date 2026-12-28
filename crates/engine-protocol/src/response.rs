@@ -68,7 +68,7 @@ pub enum Change {
 }
 
 /// What happened in a run. One that fails reports everything up to that point first.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Trace {
     pub events: Vec<TraceEvent>,
     pub failure: Option<Failure>,

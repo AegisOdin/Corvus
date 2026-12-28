@@ -14,14 +14,15 @@ harness = false
 # `cargo test` then runs a few frames of every level, so that CI notices when one breaks.
 test = true
 
+[features]
+alsa = ["engine-bevy/alsa"]
+
 [dependencies]
 engine-bevy.workspace = true
 engine-core.workspace = true
 engine-protocol.workspace = true
 engine-scripting.workspace = true
 mimalloc.workspace = true
-
-[dev-dependencies]
 serde_json.workspace = true
 
 [lints]

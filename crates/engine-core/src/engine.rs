@@ -17,6 +17,7 @@ use crate::{
     },
     run::{Setup, check_inputs},
     scene::Scene,
+    session::Session,
     state::{WorldState, diff, entity_diff},
     world::{MODEL, World, check_definition, is_finite, model},
 };
@@ -265,6 +266,25 @@ where
             &inputs,
         )?;
         Ok(Response::Trace(trace))
+    }
+
+    /// Starts a run of the current world that goes on for as long as somebody steps it.
+    pub fn play(mut self, seed: u64) -> Result<Session<B, S>, EngineError> {
+        let scripts = self.scripts.read(&self.script_paths)?;
+        self.scripts.begin(&scripts, seed)?;
+        self.backend.begin(&self.backend.capture())?;
+        Ok(Session {
+            backend: self.backend,
+            scripts: self.scripts,
+            schema: self.schema,
+            recording: Simulation {
+                frames: 0,
+                seed,
+                inputs: Vec::new(),
+                watch: Vec::new(),
+            },
+            held: BTreeMap::new(),
+        })
     }
 
     /// Plays the variants of `playtest` on up to `threads` threads. How many has no effect on the

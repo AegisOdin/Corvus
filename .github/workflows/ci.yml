@@ -20,6 +20,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
+      # Sound is optional on Linux, because a binary with it does not start without the library.
+      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+      - run: cargo clippy -p engine-cli --features alsa -- -D warnings
 
   test:
     strategy:

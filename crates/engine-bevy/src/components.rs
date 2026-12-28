@@ -51,7 +51,7 @@ pub(crate) struct Controller {
 }
 
 /// The size an agent asked for. A `Collider` cannot be converted back to it.
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, PartialEq)]
 pub(crate) struct Shape {
     pub kind: ShapeKind,
     pub size: Vec3,
@@ -483,6 +483,7 @@ pub(crate) enum Look<'a> {
 }
 
 /// A collider without a model.
+#[derive(PartialEq)]
 pub(crate) struct Graybox {
     pub shape: Shape,
     pub sensor: bool,

@@ -39,15 +39,20 @@ A claim about speed needs `cargo bench --bench speed` before and after. See `CON
 - Pictures need no bevy features but `bevy_pbr`, `bevy_gltf`, `jpeg` and `png`. Others add shaders, and the
   first capture waits for all of them. Never add `multi_threaded`: it would reach the simulation too.
 - Bevy can only spawn a glTF scene with `serialize` and `reflect_auto_register`, which slow down every
-  `App`, and there is a new one for each run. `render.rs` copies the nodes by itself.
+  `App`, and there is a new one for each run. `stage.rs` copies the nodes by itself.
 - The `gltf` crate and `bevy_gltf` panic on some broken files. `models.rs` must reject those it can before
   anything asks for them; bevy catches what is left while it loads. Nothing catches a stack overflow or
   an allocation that fails, so `models.rs` also limits the depth of the nodes and the size of accessors.
-- Render plugins belong in the `App` of `render.rs`, never in the one that simulates.
-- bevy panics when it finds no GPU, so `render.rs` looks for one first. To test without a GPU, run
+- Render plugins belong in the `App` of `stage.rs`, never in the one that simulates. Windows add
+  `bevy_winit` and `x11` to the features, and no cost to a run.
+- bevy panics when it finds no GPU, so `stage.rs` looks for one first. To test without a GPU, run
   `corvus` with `WGPU_BACKEND=gl`, which is not compiled in.
 - Turning off bevy's GPU preprocessing by halves, such as with `use_gpu_instance_buffer_builder: false`,
   makes opaque bodies vanish without an error. Look at a picture after you touch the render setup.
+- `bevy_audio` panics on a sound that it cannot decode, so `speakers.rs` uses rodio directly. Its decoder,
+  symphonia, still panics on some damaged files. Decode under `catch_unwind`, never in the audio thread.
+- On Linux rodio links ALSA, and a binary that links it does not start on a server without it. Hence the
+  feature `alsa`, and `silence.rs` without it. Only CI builds both, so look at its lint job.
 - Pixels differ between GPUs. Tests compare pixels of one run, never with a committed picture.
 - Simulations repeat bit for bit within one build. The same avian3d run differs between Windows and
   Linux, and between debug and release, even with `enhanced-determinism`. Compare two runs in one

@@ -101,6 +101,8 @@ fn a_saved_level_plays_the_same_after_a_restart() {
     let scene = fs::read_to_string(&path).unwrap();
     let readme = include_str!("../../../README.md");
     assert!(readme.contains(&scene), "the scene now is:\n{scene}");
+    let example = include_str!("../../../examples/platformer.scene");
+    assert_eq!(scene, example);
 
     // Half of a jump, so that the scene has to keep a body in motion.
     let half =
