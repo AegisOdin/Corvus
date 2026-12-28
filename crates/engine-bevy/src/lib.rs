@@ -40,9 +40,9 @@ impl BevyBackend {
     }
 
     fn iter(&self) -> impl Iterator<Item = (EntityId, EntityRef<'_>)> {
-        self.entities
-            .keys()
-            .filter_map(|&id| Some((id, self.entity(id)?)))
+        let world = self.app.world();
+        let entities = self.entities.iter();
+        entities.filter_map(|(&id, &entity)| Some((id, world.get_entity(entity).ok()?)))
     }
 
     fn components(&self, entity: EntityRef) -> Components {
@@ -75,16 +75,16 @@ impl WorldBackend for BevyBackend {
 
     fn query(&self, query: &Query) -> Vec<Row> {
         let matches = self.iter().filter(|(_, entity)| {
-            let at = entity.get::<Transform>().map(|it| neutral(it.translation));
+            let at = || entity.get::<Transform>().map(|it| neutral(it.translation));
             let has = |name: &String| components::has(*entity, name);
             query.with.iter().all(has)
                 && !query.without.iter().any(has)
                 && query
                     .near
-                    .is_none_or(|near| at.is_some_and(|at| near.contains(at)))
+                    .is_none_or(|near| at().is_some_and(|at| near.contains(at)))
                 && query
                     .in_aabb
-                    .is_none_or(|aabb| at.is_some_and(|at| aabb.contains(at)))
+                    .is_none_or(|aabb| at().is_some_and(|at| aabb.contains(at)))
         });
         matches
             .filter_map(|(id, entity)| {
@@ -132,6 +132,11 @@ impl WorldBackend for BevyBackend {
         Some(self.components(self.entity(id)?))
     }
 
+    fn has(&self, id: EntityId, component: &str) -> bool {
+        let entity = self.entity(id);
+        entity.is_some_and(|it| components::has(it, component))
+    }
+
     fn read_field(&self, id: EntityId, path: &FieldPath) -> Option<ComponentValue> {
         components::field(self.entity(id)?, &path.component, &path.field)
     }
@@ -164,6 +169,24 @@ impl WorldBackend for BevyBackend {
             self.app.world_mut().despawn(previous);
         }
         Ok(())
+    }
+
+    fn write_field(
+        &mut self,
+        id: EntityId,
+        path: &FieldPath,
+        value: &ComponentValue,
+    ) -> Result<(), RejectedValue> {
+        if let Some(&entity) = self.entities.get(&id)
+            && let Ok(mut entity) = self.app.world_mut().get_entity_mut(entity)
+            && components::update_field(&mut entity, path, value)?
+        {
+            return Ok(());
+        }
+        let mut components = self.read(id).unwrap_or_default();
+        let fields = components.entry(path.component.clone()).or_default();
+        fields.insert(path.field.clone(), value.clone());
+        self.write(id, &components)
     }
 
     fn despawn(&mut self, id: EntityId) {

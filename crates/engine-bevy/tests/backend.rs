@@ -2,6 +2,8 @@
 
 #![allow(clippy::unwrap_used)]
 
+use std::{cell::RefCell, rc::Rc};
+
 use engine_bevy::BevyBackend;
 use engine_core::{Frame, ScriptError, ScriptRuntime, World};
 use engine_protocol::{ComponentValue, EntityId, Event, FieldPath};
@@ -566,6 +568,92 @@ fn editing_a_run_keeps_the_contacts_it_does_not_change() {
         &[r#"{"cmd":"query","select":["Counter.frames","Transform.rot"]}"#],
     );
     assert!(row.ends_with("2\t59\t0,59,0"), "{row}");
+}
+
+/// Plays a level while writing random fields of random entities, and logs the answer to every write
+/// and the exact world in every frame. Naming a component that is already there changes nothing, but
+/// makes `World::set` write the whole entity instead of the one field.
+fn scramble(whole_entities: bool) -> Vec<String> {
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let lines = log.clone();
+    let mut seed = 7u32;
+    let script = Edit(move |frame, mut world: World| {
+        let mut lines = lines.borrow_mut();
+        let mut roll = |sides: usize| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 16) as usize % sides
+        };
+        // The pauses are long enough for bodies to fall asleep.
+        let writes = if frame % 150 < 15 { 4 } else { 0 };
+        for _ in 0..writes {
+            // Not the ground, because everything would fall out of the level sooner or later.
+            let id = EntityId(2 + roll(22) as u64);
+            let components = world.read(id).unwrap();
+            let fields = components.iter().flat_map(|(component, fields)| {
+                fields.iter().map(move |(field, value)| {
+                    let (component, field) = (component.clone(), field.clone());
+                    (FieldPath { component, field }, value)
+                })
+            });
+            let fields: Vec<_> = fields.collect();
+            let (path, old) = fields[roll(fields.len())].clone();
+            let mut number = || roll(90) as f32 / 10.0 - 3.0;
+            let (x, y, z) = (number(), number(), number());
+            let values = match old {
+                ComponentValue::Bool(it) => vec![ComponentValue::Bool(!it)],
+                ComponentValue::Int(it) => vec![ComponentValue::Int(it + 1)],
+                ComponentValue::Float(_) => [x, -0.0, 1e6].map(ComponentValue::Float).into(),
+                ComponentValue::Vec3(_) => vec![
+                    vec3(x, y, z),
+                    vec3(x.abs(), x.abs(), x.abs()),
+                    vec3(1.0, 2.0, 1.0),
+                    vec3(-0.0, 0.0, 0.0),
+                    vec3(0.0, y * 1e6, 0.0),
+                ],
+                ComponentValue::Text(_) => ["dynamic", "static", "kinematic", "cuboid", "sphere"]
+                    .map(|it| ComponentValue::Text(it.into()))
+                    .into(),
+            };
+            let value = match roll(values.len() + 2) {
+                0 => old.clone(),
+                1 => ComponentValue::Int(1),
+                i => values[i - 2].clone(),
+            };
+            let add = whole_entities.then(|| path.component.clone());
+            let add = add.as_slice();
+            let answer = world.set(id, add, &[], &[(path.clone(), value.clone())].into());
+            let answer = answer.map_err(|error| error.to_string());
+            lines.push(format!("{frame}: {id} {path}={value:?} {answer:?}"));
+        }
+        let everything = (1..24).map(|id| world.read(EntityId(id)).unwrap());
+        lines.push(format!("{frame}: {:?}", everything.collect::<Vec<_>>()));
+    });
+    let mut engine = Engine::new(BevyBackend::default(), script);
+    let mut level = messy_level();
+    level.push(
+        r#"{"cmd":"define","component":"Loot","fields":{"gold":0,"name":"","worth":0.0}}"#.into(),
+    );
+    level.extend((2..12).map(|id| format!(r#"{{"cmd":"set","id":{id},"add":["Loot"]}}"#)));
+    run(
+        &mut engine,
+        &level.iter().map(String::as_str).collect::<Vec<_>>(),
+    );
+    let simulate = r#"{"cmd":"simulate","frames":600,"watch":["Collision","Trigger"]}"#;
+    let trace = run(&mut engine, &[simulate]);
+    log.borrow_mut().extend([trace, bits(&engine)]);
+    log.take()
+}
+
+#[test]
+fn writing_one_field_equals_writing_the_whole_entity() {
+    let (fields, entities) = (scramble(false), scramble(true));
+    for outcome in ["Ok(())", "must be between", "must be one of", "expects"] {
+        assert!(fields.iter().any(|it| it.contains(outcome)), "{outcome}");
+    }
+    for (field, entity) in fields.iter().zip(&entities) {
+        assert_eq!(field, entity);
+    }
+    assert_eq!(fields.len(), entities.len());
 }
 
 #[test]

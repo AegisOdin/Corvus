@@ -5,6 +5,9 @@ use std::collections::BTreeMap;
 use engine_protocol::{ComponentValue, EntityId, FieldPath, Vec3};
 use mlua::{Error, FromLua, IntoLua, Lua, Table, Value, Vector};
 
+/// An argument whose error is still to be raised. mlua would do that before the function runs, and
+/// then nothing adds the line of the call.
+pub(crate) struct Arg<T>(pub mlua::Result<T>);
 pub(crate) struct Id(pub EntityId);
 pub(crate) struct Path(pub FieldPath);
 pub(crate) struct Point(pub Vec3);
@@ -15,6 +18,12 @@ pub(crate) struct Setting(pub ComponentValue);
 pub(crate) struct Fields {
     pub add: Vec<String>,
     pub fields: BTreeMap<FieldPath, ComponentValue>,
+}
+
+impl<T: FromLua> FromLua for Arg<T> {
+    fn from_lua(value: Value, lua: &Lua) -> mlua::Result<Self> {
+        Ok(Self(T::from_lua(value, lua)))
+    }
 }
 
 impl FromLua for Id {
@@ -149,9 +158,6 @@ pub(crate) fn printed(value: &Value) -> String {
 pub(crate) fn message(error: &Error) -> String {
     let text = match error {
         Error::CallbackError { cause, .. } => return message(cause),
-        Error::CallbackDestructed => {
-            "a function saved from world only works during the callback that saved it".to_owned()
-        }
         Error::RuntimeError(text) | Error::SyntaxError { message: text, .. } => text.clone(),
         other => other.to_string(),
     };

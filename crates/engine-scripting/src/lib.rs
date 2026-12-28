@@ -5,6 +5,7 @@ mod convert;
 
 use std::{cell::Cell, fs, io, rc::Rc};
 
+use api::Gate;
 use engine_core::{Frame, ScriptError, ScriptRuntime};
 use engine_protocol::Event;
 use mlua::{
@@ -45,6 +46,7 @@ pub struct LuauRuntime {
 struct Run {
     lua: Lua,
     api: Table,
+    gate: Gate,
     budget: Budget,
     scripts: Vec<Script>,
 }
@@ -151,8 +153,10 @@ impl Run {
                 .map(|()| VmState::Continue)
                 .map_err(|error| api::located(lua, &error))
         });
+        let gate = Gate::default();
         Ok(Self {
-            api: api::table(&lua)?,
+            api: api::table(&lua, &gate, &budget)?,
+            gate,
             budget,
             scripts: Vec::new(),
             lua,
@@ -193,7 +197,7 @@ impl Run {
     ) -> Result<(), ScriptError> {
         self.budget.refill();
         let mut failure = None;
-        let result = api::with_frame(&self.lua, &self.api, &self.budget, frame, || {
+        let result = self.gate.open(&self.lua, frame, || {
             for script in &self.scripts {
                 if let Err(error) = visit(script) {
                     failure = Some(located(&script.path, &error));

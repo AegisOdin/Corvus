@@ -183,7 +183,7 @@ fn mistakes_are_explained_where_they_happen() {
             "1: too much work for one frame, is there an endless loop?",
         ),
         (
-            "local get = world.get",
+            "world.get(2, 'Enemy.hp')",
             "1: world.get only works while update, on_collision or on_trigger runs",
         ),
         (
@@ -197,6 +197,15 @@ fn mistakes_are_explained_where_they_happen() {
         (
             "math.floor = print",
             "1: attempt to modify a readonly table",
+        ),
+        ("world.get = print", "1: attempt to modify a readonly table"),
+        (
+            "getmetatable(world).__index = print",
+            "1: attempt to modify a readonly table",
+        ),
+        (
+            "local shared = getmetatable(getfenv()).__index\ngetmetatable(shared).__index = {}",
+            "2: attempt to modify a readonly table",
         ),
         ("print(os.clock())", "1: attempt to index nil with 'clock'"),
         ("require('other')", "1: attempt to call a nil value"),
@@ -276,25 +285,57 @@ fn mistakes_are_explained_where_they_happen() {
 
 #[test]
 fn errors_without_a_line_still_name_the_file() {
-    let file = File::new("no_line.luau", "");
-    let cases = [
-        (
-            "local get\nfunction update() if get then get(2, 'Enemy.hp') end get = world.get end",
-            "frame 1",
-            "a function saved from world only works during the callback that saved it",
-        ),
-        (
-            "local t = {}\nfunction update() while true do t[#t + 1] = string.rep('x', 1e6) .. #t end end",
-            "frame 0",
-            "memory error: not enough memory",
-        ),
-    ];
-    for (source, frame, message) in cases {
-        file.write(source);
-        let trace = run(&mut scene(&file), &[&simulate(3, 0)]);
-        let expected = format!("!\tscript_error\t{frame}: {}: {message}", file.path());
-        assert_eq!(trace.lines().last(), Some(&*expected));
-    }
+    let file = File::new(
+        "no_line.luau",
+        "local t = {}\nfunction update() while true do t[#t + 1] = string.rep('x', 1e6) .. #t end end",
+    );
+    let trace = run(&mut scene(&file), &[&simulate(3, 0)]);
+    let expected = format!(
+        "!\tscript_error\tframe 0: {}: memory error: not enough memory",
+        file.path()
+    );
+    assert_eq!(trace.lines().last(), Some(&*expected));
+}
+
+#[test]
+fn a_saved_function_acts_on_the_frame_that_calls_it() {
+    let file = File::new(
+        "saved.luau",
+        r#"
+        local get, log = world.get, print
+        local set
+        local walk = coroutine.wrap(function()
+            while true do
+                local hp = get(2, "Enemy.hp")
+                set(2, "Enemy.hp", hp + 1)
+                coroutine.yield(hp)
+            end
+        end)
+
+        function update(dt, frame)
+            set = set or world.set
+            log(frame, walk(), get(2, "Enemy.hp"))
+        end
+
+        function on_collision(a, b)
+            log(get(b, "Enemy.hp"), pcall(get, b, "hp"))
+        end
+        "#,
+    );
+    let trace = run(&mut scene(&file), &[&simulate(2, 0)]);
+    let mistake = format!(
+        "0\tprint\t4 false {}:18: `hp` is not a field path like `Transform.pos`",
+        file.path()
+    );
+    assert_eq!(
+        trace.lines().collect::<Vec<_>>(),
+        [
+            "0\tprint\t0 3 4",
+            "0\tCollision(1,2)",
+            &mistake,
+            "1\tprint\t1 4 5",
+        ]
+    );
 }
 
 #[test]
