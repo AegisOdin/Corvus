@@ -4,8 +4,9 @@
 use std::collections::BTreeMap;
 
 use engine_protocol::{
-    Aabb, Change, Command, ComponentValue, Components, EntityId, Event, Failure, FieldPath, Hit,
-    InputSpan, Near, Query, Ray, Response, Row, Simulation, SnapshotId, Spawn, TraceEvent, Vec3,
+    Aabb, Capture, Change, Command, ComponentValue, Components, EntityId, Event, Failure,
+    FieldPath, Hit, InputSpan, Near, Query, Ray, Response, Row, Simulation, SnapshotId, Spawn,
+    TraceEvent, Vec3,
 };
 
 fn path(component: &str, field: &str) -> FieldPath {
@@ -121,6 +122,20 @@ fn commands_parse() {
             seed: 42,
             inputs: vec![span("MoveRight", 0, 180), span("Jump", 40, 41)],
             watch: vec!["Collision".into(), "Reached".into()],
+        }),
+        Command::Capture(Capture {
+            path: "shot.png".into(),
+            from: Vec3::from([0.0, 8.0, 20.0]),
+            at: Vec3::from([0.0, 1.0, 0.0]),
+            ortho: None,
+            size: [640, 360],
+        }),
+        Command::Capture(Capture {
+            path: "map.png".into(),
+            from: Vec3::from([0.0, 50.0, 0.0]),
+            at: Vec3::from([0.0, 0.0, 0.0]),
+            ortho: Some(12.0),
+            size: [320, 320],
         }),
     ];
     let parsed: Vec<_> = include_str!("golden/commands.jsonl")
@@ -277,4 +292,10 @@ fn single_line_and_empty_responses() {
         "!\tunknown_entity\tentity 9 does not exist\n\n"
     );
     assert_eq!(Response::Diff(vec![]).to_string(), "\n");
+
+    let captured = Response::Captured {
+        path: "a\tb.png".into(),
+        size: [640, 360],
+    };
+    assert_eq!(captured.to_string(), "capture\ta\\tb.png\t640\t360\n\n");
 }

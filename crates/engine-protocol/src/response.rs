@@ -21,6 +21,11 @@ pub enum Response {
         failure: Option<Failure>,
     },
     Snapshot(SnapshotId),
+    /// The file that now holds the picture, and the size of the picture in pixels.
+    Captured {
+        path: String,
+        size: [u32; 2],
+    },
     Error(Failure),
 }
 
@@ -140,6 +145,11 @@ impl fmt::Display for Response {
                 }
             }
             Self::Snapshot(id) => writeln!(f, "snapshot\t{id}")?,
+            Self::Captured { path, size } => {
+                f.write_str("capture\t")?;
+                write_escaped(f, path)?;
+                writeln!(f, "\t{}\t{}", size[0], size[1])?;
+            }
             Self::Error(failure) => writeln!(f, "{failure}")?,
         }
         writeln!(f)

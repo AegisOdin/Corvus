@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use engine_protocol::{
-    ComponentValue, Components, EntityId, Event, FieldPath, Hit, Query, Ray, Row,
+    Capture, ComponentValue, Components, EntityId, Event, FieldPath, Hit, Query, Ray, Row,
 };
 
 use crate::{state::WorldState, world::World};
@@ -85,6 +85,24 @@ pub trait SimulationRunner {
     /// Advances 1/60 s with the given actions held, and returns the events in a repeatable order.
     /// Fails if a number overflowed. The world is then only good for looking at and restoring.
     fn step(&mut self, held: &BTreeSet<&str>) -> Result<Vec<Event>, Breakdown>;
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum RenderError {
+    #[error("capture needs a GPU: {0}")]
+    NoGpu(String),
+    #[error("the GPU failed: {0}")]
+    Failed(String),
+    #[error("{path}: {reason}")]
+    Unwritable { path: String, reason: String },
+}
+
+pub trait Renderer {
+    /// Draws `world` and writes the picture to the file that `capture` names, as a PNG. Callers
+    /// validate the camera and the size first. Gets a copy of the world, because looking at a level
+    /// must not change what happens in it. Nothing may be set up before the first call: most
+    /// sessions never make one, and some run where there is no GPU.
+    fn draw(&mut self, world: &WorldState, capture: &Capture) -> Result<(), RenderError>;
 }
 
 /// The message says where the problem is, as `path:line: problem`.

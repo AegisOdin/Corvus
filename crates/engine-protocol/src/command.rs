@@ -55,6 +55,7 @@ pub enum Command {
         path: String,
     },
     Simulate(Simulation),
+    Capture(Capture),
 }
 
 /// Describes a new entity. Components named by `fields` need not be repeated in `add`.
@@ -159,6 +160,25 @@ impl From<(String, u32, u32)> for InputSpan {
             until,
         }
     }
+}
+
+/// Draws the world to a PNG file, as a camera at `from` that looks towards `at` sees it.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Capture {
+    pub path: String,
+    pub from: Vec3,
+    pub at: Vec3,
+    /// Makes the view orthographic, with this height in meters. Perspective when absent.
+    pub ortho: Option<f32>,
+    /// Width and height in pixels.
+    #[serde(default = "default_size")]
+    pub size: [u32; 2],
+}
+
+/// Large enough to read a level at a glance, and cheap for a model that pays by the pixel.
+fn default_size() -> [u32; 2] {
+    [640, 360]
 }
 
 #[derive(Debug, thiserror::Error)]

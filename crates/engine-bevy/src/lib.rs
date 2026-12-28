@@ -1,6 +1,7 @@
 //! Bevy adapter for the `engine-core` ports. Its public API must not expose Bevy types.
 
 mod components;
+mod render;
 mod simulation;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -8,19 +9,23 @@ use std::collections::{BTreeMap, BTreeSet};
 use avian3d::prelude::{Collider, Sensor};
 use bevy::prelude::{App, Entity, EntityRef, Transform};
 use engine_core::{
-    Breakdown, RejectedEntity, RejectedValue, SimulationRunner, WorldBackend, WorldState,
+    Breakdown, RejectedEntity, RejectedValue, RenderError, Renderer, SimulationRunner,
+    WorldBackend, WorldState,
 };
 use engine_protocol::{
-    ComponentValue, Components, EntityId, Event, FieldPath, Hit, Query, Ray, Row,
+    Capture, ComponentValue, Components, EntityId, Event, FieldPath, Hit, Query, Ray, Row,
 };
 
 use components::{Gameplay, neutral, vector};
+use render::Studio;
 
 pub struct BevyBackend {
     schema: Components,
     app: App,
     entities: BTreeMap<EntityId, Entity>,
     next_id: EntityId,
+    /// Exists from the first capture on.
+    studio: Option<Studio>,
 }
 
 impl Default for BevyBackend {
@@ -30,6 +35,7 @@ impl Default for BevyBackend {
             app: simulation::app(),
             entities: BTreeMap::new(),
             next_id: EntityId(1),
+            studio: None,
         }
     }
 }
@@ -230,5 +236,18 @@ impl SimulationRunner for BevyBackend {
 
     fn step(&mut self, held: &BTreeSet<&str>) -> Result<Vec<Event>, Breakdown> {
         simulation::step(&mut self.app, held)
+    }
+}
+
+impl Renderer for BevyBackend {
+    fn draw(&mut self, world: &WorldState, capture: &Capture) -> Result<(), RenderError> {
+        let mut studio = match self.studio.take() {
+            Some(studio) => studio,
+            None => Studio::new()?,
+        };
+        // After a failure the studio is not put back, and the next capture starts with a new one.
+        let pixels = studio.shoot(world, capture)?;
+        self.studio = Some(studio);
+        render::write(capture, &pixels)
     }
 }

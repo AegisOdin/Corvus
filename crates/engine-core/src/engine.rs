@@ -1,17 +1,24 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use engine_protocol::{
-    Change, Command, ComponentValue, Components, Event, Failure, FieldPath, Response, Simulation,
-    SnapshotId, TraceEvent,
+    Capture, Change, Command, ComponentValue, Components, Event, Failure, FieldPath, Response,
+    Simulation, SnapshotId, TraceEvent,
 };
 
 use crate::{
     error::EngineError,
-    ports::{Frame, RejectedEntity, RejectedValue, ScriptRuntime, SimulationRunner, WorldBackend},
+    ports::{
+        Frame, RejectedEntity, RejectedValue, Renderer, ScriptRuntime, SimulationRunner,
+        WorldBackend,
+    },
     scene::Scene,
     state::{WorldState, diff, entity_diff},
     world::{World, check_definition, is_finite},
 };
+
+/// Longest side of a picture, in pixels. More than a model can make out, and within the reach of any
+/// GPU.
+pub(crate) const LARGEST_CAPTURE: u32 = 4096;
 
 /// Executes protocol commands against a backend and owns the rules that no backend may bend.
 pub struct Engine<B, S> {
@@ -30,7 +37,7 @@ struct Snapshot {
     schema: Components,
 }
 
-impl<B: WorldBackend + SimulationRunner, S: ScriptRuntime> Engine<B, S> {
+impl<B: WorldBackend + SimulationRunner + Renderer, S: ScriptRuntime> Engine<B, S> {
     pub fn new(backend: B, scripts: S) -> Self {
         Self {
             schema: backend.schema().clone(),
@@ -134,6 +141,12 @@ impl<B: WorldBackend + SimulationRunner, S: ScriptRuntime> Engine<B, S> {
             }
             Command::Load { path } => self.load(&path),
             Command::Simulate(simulation) => self.simulate(&simulation),
+            Command::Capture(capture) => {
+                check_view(&capture)?;
+                self.backend.draw(&self.backend.capture(), &capture)?;
+                let Capture { path, size, .. } = capture;
+                Ok(Response::Captured { path, size })
+            }
         }
     }
 
@@ -288,5 +301,22 @@ impl<B: WorldBackend + SimulationRunner, S: ScriptRuntime> Engine<B, S> {
         self.snapshots
             .get(&id)
             .ok_or(EngineError::UnknownSnapshot(id))
+    }
+}
+
+fn check_view(capture: &Capture) -> Result<(), EngineError> {
+    let (from, at) = (capture.from, capture.at);
+    let [x, y, z] = [at.x - from.x, at.y - from.y, at.z - from.z];
+    // As in `raycast`, `is_normal` also rejects a direction that cannot be normalized.
+    let valid = (x * x + y * y + z * z).is_normal()
+        && capture.ortho.is_none_or(|it| it.is_normal() && it > 0.0)
+        && capture
+            .size
+            .iter()
+            .all(|side| (1..=LARGEST_CAPTURE).contains(side));
+    if valid {
+        Ok(())
+    } else {
+        Err(EngineError::InvalidView)
     }
 }

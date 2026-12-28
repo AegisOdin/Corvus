@@ -9,6 +9,8 @@ avian3d.workspace = true
 bevy.workspace = true
 engine-core.workspace = true
 engine-protocol.workspace = true
+png.workspace = true
+wgpu.workspace = true
 
 [lints]
 workspace = true

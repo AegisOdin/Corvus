@@ -50,13 +50,13 @@ pub(crate) struct Controller {
 
 /// The size an agent asked for. A `Collider` cannot be converted back to it.
 #[derive(Component, Clone, Copy)]
-struct Shape {
-    kind: ShapeKind,
-    size: Vec3,
+pub(crate) struct Shape {
+    pub kind: ShapeKind,
+    pub size: Vec3,
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum ShapeKind {
+pub(crate) enum ShapeKind {
     Capsule,
     Cuboid,
     Sphere,
@@ -457,6 +457,30 @@ fn shape(it: Fields) -> Result<(Shape, bool), RejectedValue> {
         Some(reason) => Err(it.reject("size", reason)),
         None => Ok((Shape { kind, size }, it.bool("sensor")?)),
     }
+}
+
+/// What a picture shows of an entity.
+pub(crate) struct Look {
+    pub place: Transform,
+    pub shape: Shape,
+    pub sensor: bool,
+    pub moves: bool,
+}
+
+/// Nothing for an entity without a collider, or one that physics threw out of the numbers.
+pub(crate) fn look(components: &Components) -> Option<Look> {
+    let source = Source(components);
+    let (shape, sensor) = source.read("Collider", shape).ok()??;
+    let (place, _) = source.read("Transform", transform).ok()??;
+    let body = source
+        .read("RigidBody", |it| it.one_of("kind", &BODIES))
+        .ok()?;
+    place.is_finite().then_some(Look {
+        place,
+        shape,
+        sensor,
+        moves: body.is_some_and(|it| !it.is_static()),
+    })
 }
 
 fn collider(Shape { kind, size }: Shape) -> Collider {
