@@ -349,6 +349,75 @@ fn scripts_are_isolated_and_forget_everything_between_runs() {
 }
 
 #[test]
+fn a_scene_brings_its_scripts_or_changes_nothing() {
+    let file = File::new("scene.luau", "function update() print('new') end");
+    let old = File::new("scene_old.luau", "function update() print('old') end");
+    let level = File::new("scripted.scene", "");
+    let level = level.path();
+    let command = |name: &str| format!(r#"{{"cmd":"{name}","path":"{level}"}}"#);
+    let frame = r#"{"cmd":"simulate","frames":1,"watch":[]}"#;
+    fs::remove_file(&level).unwrap();
+    assert_eq!(run(&mut scene(&file), &[&command("save")]), "");
+
+    let mut engine = Engine::new(BevyBackend::default(), LuauRuntime::default());
+    load(&mut engine, &[&old]);
+    let before = engine.state();
+    file.write("function update(");
+    // The previous script does not have to work for the engine to keep it.
+    old.write("function update(");
+    let error = run(&mut engine, &[&command("load")]);
+    let expected = format!("!\tscene_error\t{level}:3: {}:1: ", file.path());
+    assert!(error.starts_with(&expected), "{error}");
+    assert_eq!(engine.state(), before);
+    old.write("function update() print('old') end");
+    assert_eq!(run(&mut engine, &[frame]), "0\tprint\told");
+
+    file.write("function update() print('new') end");
+    assert_eq!(
+        run(&mut engine, &[&command("load")]),
+        "+\t1\tCollider,Transform\n+\t2\tCollider,Enemy,RigidBody,Transform"
+    );
+    assert_eq!(run(&mut engine, &[frame]), "0\tprint\tnew");
+}
+
+#[test]
+fn scripts_never_see_two_entities_with_the_same_id() {
+    let file = File::new(
+        "twins.luau",
+        "function update()\nlocal a = world.spawn()\nprint(a)\nlocal b = world.spawn()\nprint(a == b)\nworld.despawn(b)\nend",
+    );
+    let level = File::new("twins.scene", "");
+    let load = format!(r#"{{"cmd":"load","path":"{}"}}"#, level.path());
+    let frame = r#"{"cmd":"simulate","frames":1,"watch":[]}"#;
+    let play = |next_id: u64| {
+        level.write(&format!(
+            "corvus scene 1\nscript \"{}\"\nnext-id {next_id}",
+            file.path()
+        ));
+        let mut engine = Engine::new(BevyBackend::default(), LuauRuntime::default());
+        assert_eq!(run(&mut engine, &[&load]), "");
+        let trace = run(&mut engine, &[frame]);
+        let state = engine.state();
+        (
+            trace,
+            state.next_id.0,
+            state.entities.into_keys().map(|it| it.0).collect(),
+        )
+    };
+    let refused = |line: u32| {
+        format!(
+            "!\tscript_error\tframe 0: {}:{line}: no ids are left below 9007199254740992: save the \
+             scene, lower next-id and the ids above it, and load it",
+            file.path()
+        )
+    };
+    let last = 9007199254740991;
+    assert_eq!(play(last + 1), (refused(2), last + 1, vec![]));
+    let trace = format!("0\tprint\t{last}\n{}", refused(4));
+    assert_eq!(play(last), (trace, last + 1, vec![last]));
+}
+
+#[test]
 fn a_scripted_run_repeats_bit_for_bit_and_depends_on_the_seed() {
     let file = File::new(
         "random.luau",

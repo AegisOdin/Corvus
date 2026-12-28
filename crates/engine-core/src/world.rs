@@ -6,6 +6,10 @@ use engine_protocol::{
 
 use crate::{error::EngineError, ports::WorldBackend};
 
+/// All ids stay below it, so the next id can reach it but not pass it. Scripts see ids as doubles,
+/// which cannot tell larger integers apart.
+pub(crate) const ID_LIMIT: EntityId = EntityId(1 << 53);
+
 /// Checked access to the entities. Commands and scripts both go through it, so they obey the same
 /// rules and get the same errors.
 pub struct World<'a> {
@@ -77,6 +81,9 @@ impl<'a> World<'a> {
     }
 
     pub fn spawn(&mut self, spawn: &Spawn) -> Result<EntityId, EngineError> {
+        if self.backend.next_id() >= ID_LIMIT {
+            return Err(EngineError::OutOfIds);
+        }
         let mut components = Components::new();
         apply(self.schema, &mut components, &spawn.add, &spawn.fields)?;
         Ok(self.backend.spawn(&components)?)
@@ -107,7 +114,7 @@ impl<'a> World<'a> {
 
 /// Applies a `spawn` or `set` to `components`. Components that `fields` mentions are added if
 /// missing, and fields that nobody set take the schema's defaults.
-fn apply(
+pub(crate) fn apply(
     schema: &Components,
     components: &mut Components,
     add: &[String],
@@ -130,7 +137,7 @@ fn apply(
     Ok(())
 }
 
-fn known_component<'a>(
+pub(crate) fn known_component<'a>(
     schema: &'a Components,
     name: &str,
 ) -> Result<&'a BTreeMap<String, ComponentValue>, EngineError> {
@@ -146,6 +153,36 @@ fn known_field<'a>(
     known_component(schema, &path.component)?
         .get(&path.field)
         .ok_or_else(|| EngineError::UnknownField(path.clone()))
+}
+
+/// Whether a game may define such a component.
+pub(crate) fn check_definition(
+    built_in: &Components,
+    component: &str,
+    fields: &BTreeMap<String, ComponentValue>,
+) -> Result<(), EngineError> {
+    for name in fields.keys().map(String::as_str).chain([component]) {
+        if !is_name(name) {
+            return Err(EngineError::InvalidName(name.to_owned()));
+        }
+    }
+    if built_in.contains_key(component) {
+        return Err(EngineError::BuiltIn(component.to_owned()));
+    }
+    match fields.iter().find(|(_, value)| !is_finite(value)) {
+        Some((field, _)) => Err(EngineError::NotFinite(FieldPath {
+            component: component.to_owned(),
+            field: field.clone(),
+        })),
+        None => Ok(()),
+    }
+}
+
+fn is_name(name: &str) -> bool {
+    name.starts_with(|it: char| it.is_ascii_alphabetic())
+        && name
+            .chars()
+            .all(|it| it.is_ascii_alphanumeric() || it == '_')
 }
 
 /// Returns `value` with the type of `default`. Integers widen to floats because JSON writers drop

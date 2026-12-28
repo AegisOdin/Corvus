@@ -529,15 +529,117 @@ fn gameplay_components_are_stored_as_given() {
     assert_eq!(bits(&engine), before);
 }
 
+/// Sends `save` or `load` for a file in the folder for the temporary files of tests.
+fn scene(command: &str, name: &str) -> (String, String) {
+    let path = format!("{}/{name}", env!("CARGO_TARGET_TMPDIR")).replace('\\', "/");
+    (format!(r#"{{"cmd":"{command}","path":"{path}"}}"#), path)
+}
+
+#[test]
+fn a_simulated_world_survives_a_scene_file_exactly() {
+    let (save, _) = scene("save", "messy.scene");
+    let (load, _) = scene("load", "messy.scene");
+    let mut original = messy_engine();
+    run(
+        &mut original,
+        &[
+            r#"{"cmd":"define","component":"Loot","fields":{"gold":0,"worth":0.5}}"#,
+            r#"{"cmd":"set","id":7,"fields":{"Loot.worth":1e-9}}"#,
+            // Falls out of the bounds that a command has to respect.
+            r#"{"cmd":"spawn","fields":{"Transform.pos":[0,-99999,0],"RigidBody.vel":[0,-99999,0]}}"#,
+            r#"{"cmd":"despawn","id":24}"#,
+            r#"{"cmd":"spawn","fields":{"Transform.pos":[9,-99999,0],"RigidBody.vel":[0,-99999,0]}}"#,
+            PLAYTEST,
+            &save,
+        ],
+    );
+    let saved = bits(&original);
+    assert!(number(&original, 25, "Transform", "pos", 1) < -100_000.0);
+
+    let mut copy = engine(&[&load]);
+    assert_eq!(bits(&copy), saved);
+    let next = [PLAYTEST, r#"{"cmd":"spawn"}"#];
+    assert_eq!(run(&mut copy, &next), run(&mut original, &next));
+    assert_eq!(bits(&copy), bits(&original));
+}
+
+#[test]
+fn a_scene_with_impossible_values_is_rejected_whole() {
+    let (save, path) = scene("save", "impossible.scene");
+    let (load, _) = scene("load", "impossible.scene");
+    let mut engine = engine(&[GROUND, PLAYER, &save]);
+    let before = bits(&engine);
+    let good = std::fs::read_to_string(&path).unwrap();
+    let bounds = "must be between 0.001 and 100000 on every axis";
+    for (line, old, new, problem) in [
+        (
+            7,
+            "kind=\"static\"",
+            "kind=\"flying\"",
+            "RigidBody.kind: must be one of dynamic, kinematic, static",
+        ),
+        // Left alone, this one makes avian3d panic during the next run.
+        (
+            6,
+            "size=40,1,40",
+            "size=40,1e30,40",
+            "Collider.size: must be between -100000 and 100000",
+        ),
+        (
+            6,
+            "size=40,1,40",
+            "size=40,0,40",
+            &format!("Collider.size: times the scale {bounds}"),
+        ),
+        (
+            8,
+            "scale=1,1,1",
+            "scale=1,0,1",
+            &format!("Transform.scale: {bounds}"),
+        ),
+        (
+            12,
+            "speed=5.0",
+            "speed=1e6",
+            "Controller.speed: must be between -100000 and 100000",
+        ),
+        (
+            13,
+            "vel=0,0,0",
+            "vel=0,1e39,0",
+            "RigidBody.vel must be finite",
+        ),
+    ] {
+        let mut lines: Vec<_> = good.lines().map(str::to_owned).collect();
+        let broken = lines[line - 1].replace(old, new);
+        assert_ne!(lines[line - 1], broken);
+        lines[line - 1] = broken;
+        std::fs::write(&path, lines.join("\n")).unwrap();
+        let expected = format!("!\tscene_error\t{path}:{line}: {problem}\n\n");
+        assert_eq!(engine.respond(&load).to_string(), expected);
+        assert_eq!(bits(&engine), before);
+    }
+}
+
 #[test]
 fn an_overflow_in_physics_is_reported_and_can_be_undone() {
     let needle = r#"{"cmd":"spawn","add":["RigidBody"],"fields":{"Collider.size":[0.001,100000,0.001],"RigidBody.spin":[100000,100000,0]}}"#;
-    let mut engine = engine(&[GROUND, needle, needle, r#"{"cmd":"snapshot"}"#]);
+    let (save, path) = scene("save", "overflow.scene");
+    let mut engine = engine(&[GROUND, needle, needle, r#"{"cmd":"snapshot"}"#, &save]);
     let before = bits(&engine);
+    let saved = std::fs::read(&path).unwrap();
     let simulate = r#"{"cmd":"simulate","frames":60,"watch":[]}"#;
     let trace = engine.respond(simulate).to_string();
     assert!(trace.starts_with("!\tphysics_error\tframe "), "{trace}");
     assert_eq!(engine.respond(simulate).to_string().lines().count(), 2);
+
+    // Saving this would replace a good level with one that does not load.
+    let refusal = engine.respond(&save).to_string();
+    assert!(
+        refusal.starts_with("!\tinvalid_value\tentity "),
+        "{refusal}"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), saved);
 
     run(&mut engine, &[r#"{"cmd":"rollback","snapshot":1}"#]);
     assert_eq!(bits(&engine), before);

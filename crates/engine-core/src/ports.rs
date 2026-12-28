@@ -14,6 +14,14 @@ pub struct RejectedValue {
     pub reason: String,
 }
 
+/// The entity that keeps a whole world from being restored.
+#[derive(Debug, thiserror::Error)]
+#[error("entity {id}: {value}")]
+pub struct RejectedEntity {
+    pub id: EntityId,
+    pub value: RejectedValue,
+}
+
 /// Storage for entities. Callers validate names and types against [`schema`](Self::schema) first.
 /// A method that returns an error leaves the world untouched.
 pub trait WorldBackend {
@@ -33,6 +41,9 @@ pub trait WorldBackend {
     /// One value of what [`read`](Self::read) returns. Scripts do this many times per frame.
     fn read_field(&self, id: EntityId, path: &FieldPath) -> Option<ComponentValue>;
 
+    /// The id that the next [`spawn`](Self::spawn) assigns.
+    fn next_id(&self) -> EntityId;
+
     /// Assigns the next id in sequence, so that replays name entities identically.
     fn spawn(&mut self, components: &Components) -> Result<EntityId, RejectedValue>;
 
@@ -44,8 +55,10 @@ pub trait WorldBackend {
 
     fn capture(&self) -> WorldState;
 
-    /// Afterwards, `capture` returns a value equal to `state`.
-    fn restore(&mut self, state: &WorldState) -> Result<(), RejectedValue>;
+    /// Accepts whatever `capture` returned, and `capture` then returns it again. Has to reject what
+    /// `spawn` and `write` would never have let in, because a person may have written the state in a
+    /// scene file.
+    fn restore(&mut self, state: &WorldState) -> Result<(), RejectedEntity>;
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -55,7 +68,7 @@ pub struct Breakdown(pub EntityId);
 pub trait SimulationRunner {
     /// Discards everything `capture` does not report, such as contact caches. The run that follows
     /// may depend only on the captured state and the inputs.
-    fn begin(&mut self) -> Result<(), RejectedValue>;
+    fn begin(&mut self) -> Result<(), RejectedEntity>;
 
     /// Advances 1/60 s with the given actions held, and returns the events in a repeatable order.
     /// Fails if a number overflowed. The world is then only good for looking at and restoring.

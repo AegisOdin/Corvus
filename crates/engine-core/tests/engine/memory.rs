@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use engine_core::{Breakdown, RejectedValue, SimulationRunner, WorldBackend, WorldState};
+use engine_core::{
+    Breakdown, RejectedEntity, RejectedValue, SimulationRunner, WorldBackend, WorldState,
+};
 use engine_protocol::{
     ComponentValue, Components, EntityId, Event, FieldPath, Hit, Query, Ray, Row, Vec3,
 };
@@ -138,6 +140,10 @@ impl WorldBackend for MemoryBackend {
         components.get(&path.component)?.get(&path.field).cloned()
     }
 
+    fn next_id(&self) -> EntityId {
+        self.state.next_id
+    }
+
     fn spawn(&mut self, components: &Components) -> Result<EntityId, RejectedValue> {
         accept(components)?;
         let id = self.state.next_id;
@@ -160,14 +166,17 @@ impl WorldBackend for MemoryBackend {
         self.state.clone()
     }
 
-    fn restore(&mut self, state: &WorldState) -> Result<(), RejectedValue> {
+    fn restore(&mut self, state: &WorldState) -> Result<(), RejectedEntity> {
+        for (&id, components) in &state.entities {
+            accept(components).map_err(|value| RejectedEntity { id, value })?;
+        }
         self.state = state.clone();
         Ok(())
     }
 }
 
 impl SimulationRunner for MemoryBackend {
-    fn begin(&mut self) -> Result<(), RejectedValue> {
+    fn begin(&mut self) -> Result<(), RejectedEntity> {
         self.airborne = 0;
         self.touching = None;
         Ok(())

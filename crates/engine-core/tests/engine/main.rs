@@ -3,6 +3,7 @@
 #![allow(clippy::unwrap_used)]
 
 mod memory;
+mod scenes;
 
 use std::collections::BTreeMap;
 

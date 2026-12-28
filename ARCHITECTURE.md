@@ -8,7 +8,7 @@ nothing about Bevy. Everything that could be replaced plugs in from the outside.
 | Crate | Owns | Workspace dependencies |
 | --- | --- | --- |
 | `engine-protocol` | Commands, responses, diffs, traces, and neutral types such as `Vec3`, `EntityId` and `ComponentValue` | none |
-| `engine-core` | Ports (traits) and domain rules: snapshot and rollback, gameplay components, validation | `engine-protocol` |
+| `engine-core` | Ports (traits) and domain rules: snapshot and rollback, gameplay components, validation, scene files | `engine-protocol` |
 | `engine-bevy` | World, physics, rendering and assets on Bevy and avian3d | `engine-core`, `engine-protocol` |
 | `engine-scripting` | Luau runtime, sandbox and the functions scripts call | `engine-core`, `engine-protocol` |
 | `engine-cli` | The `corvus` binary: stdio and MCP transports, and the wiring between adapters | all of the above |
@@ -33,8 +33,8 @@ The traits live in `crates/engine-core/src/ports.rs`, with their contracts in th
 `ScriptRuntime` has one for `()`, an engine without scripts. `AssetStore` has none until phase 5, so
 expect its signature to move.
 
-Ports stay small on purpose. Defaults, type checks, snapshots, diffs, input timing and the frame loop
-live in `engine-core::Engine`, so a new backend inherits them. Scripts reach entities only through
+Ports stay small on purpose. Defaults, type checks, snapshots, diffs, scene files, input timing and the
+frame loop live in `engine-core`, so a new backend inherits them. Scripts reach entities only through
 `engine-core::World`, the same checks that commands go through.
 
 ## A frame
@@ -56,6 +56,9 @@ live in `engine-core::Engine`, so a new backend inherits them. Scripts reach ent
   sends the handle to an agent.
 - **`WorldState` is the whole world.** Snapshots are plain `WorldState` values. Whatever an adapter
   keeps outside it, such as contact caches, is discarded when a run begins.
+- **A scene file is a `WorldState`, the defined components and the script paths.** Going through text
+  loses no bit, and loading replaces the three together or not at all. People edit these files, so
+  `restore` checks values as strictly as `spawn`, except for those that a run may have produced.
 - **A run depends only on the state, the scripts, the seed and the inputs.** That is why a playtest repeats exactly
   after a rollback. The step is fixed at 1/60 s and physics is single-threaded. `engine-bevy` builds a
   fresh Bevy `App` for every run and rollback, which takes a few milliseconds. Results still differ
@@ -65,7 +68,8 @@ live in `engine-core::Engine`, so a new backend inherits them. Scripts reach ent
 - **Edits during a run are surgical.** `write` changes a live body in place when it can. Only a change of
   shape, size or kind rebuilds it, and then its contacts are reported again.
 - **Snapshots nest.** `rollback` keeps its snapshot and discards later ones. `commit` discards its
-  snapshot and later ones. Snapshot ids are never reused.
+  snapshot and later ones. Snapshot ids are never reused. A snapshot holds the world and the defined
+  components, but not the choice of scripts, because loading those can fail and a rollback must not.
 - **Rendering is optional.** Queries, transactions and simulation work without a GPU.
 
 ## Why Luau

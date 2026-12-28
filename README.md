@@ -147,6 +147,60 @@ leaves the world as it was then.
 Runs repeat exactly as long as scripts avoid memory addresses: do not call `tostring` on a table, and do
 not loop with `pairs` over a table that has tables or functions as keys.
 
+## Scenes
+
+`{"cmd":"save","path":"level.scene"}` writes the entities, the defined components and the choice of
+scripts to a text file. `{"cmd":"load","path":"level.scene"}` replaces all three with what the file says
+and answers with the diff, like `rollback`. Nothing is rounded: a loaded level equals the saved one bit
+for bit. This is the example level:
+
+```text
+corvus scene 1
+
+script "examples/platformer.luau"
+
+define Goal
+define Player
+
+next-id 5
+
+entity 1
+  Collider sensor=false shape="cuboid" size=40,1,4
+  Transform pos=10,-0.5,0 rot=0,0,0 scale=1,1,1
+
+entity 2
+  Collider sensor=false shape="capsule" size=0.6,1.8,0.6
+  Controller jump=6.0 speed=5.0
+  Player
+  RigidBody kind="dynamic" spin=0,0,0 vel=0,0,0
+  Transform pos=0,0.9,0 rot=0,0,0 scale=1,1,1
+
+entity 3
+  Collider sensor=false shape="cuboid" size=1,1,1
+  Transform pos=6,0.5,0 rot=0,0,0 scale=1,1,1
+
+entity 4
+  Collider sensor=true shape="cuboid" size=1,2,4
+  Goal
+  Transform pos=12,1,0 rot=0,0,0 scale=1,1,1
+```
+
+The format is made to be read, compared in git and edited by hand:
+
+- Every component has its own line, so a small change gives a small diff. `save` writes all the fields,
+  because a default may change later. A field that you leave out takes its default.
+- `3` is an int and `3.0` is a float, which matters in `define`. Text goes between double quotes, where
+  `\"`, `\\`, `\n`, `\r`, `\t` and `\u0000` stand for what they mean in JSON.
+- `next-id` is the id of the next entity to spawn. Raise it when you add entities by hand.
+- Blank lines and indentation mean nothing, and `#` starts a comment. The next `save` drops comments.
+
+A file with a mistake is rejected as `path:line: problem`, and everything stays as it was. `save` only
+replaces files whose first line is `corvus scene 1`, even if the rest is broken, and a `save` that fails
+leaves the previous scene whole.
+
+Snapshots survive a `load`, so a `rollback` brings back the previous entities and defined components. It
+never changes the choice of scripts, so select the previous ones again with `scripts`.
+
 ## Roadmap
 
 | Phase | Scope | Status |
