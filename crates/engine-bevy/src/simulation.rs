@@ -8,11 +8,12 @@ use avian3d::{
     },
 };
 use bevy::{
+    app::FixedMain,
+    ecs::message::message_update_system,
     prelude::{
-        App, Entity, Fixed, FixedUpdate, Last, Messages, MinimalPlugins, Query, Res, ResMut,
-        Resource, Time, Transform, TransformPlugin, Vec3, Without, World,
+        App, Entity, Fixed, FixedFirst, FixedLast, FixedUpdate, Messages, MinimalPlugins, Query,
+        Res, ResMut, Resource, Time, Transform, Vec3, Without, World,
     },
-    time::TimeUpdateStrategy,
 };
 use engine_core::Breakdown;
 use engine_protocol::{EntityId, Event};
@@ -37,24 +38,30 @@ struct Broken(Option<EntityId>);
 
 pub(crate) fn app() -> App {
     let mut app = App::new();
-    app.add_plugins((MinimalPlugins, TransformPlugin, PhysicsPlugins::default()))
+    app.add_plugins((MinimalPlugins, PhysicsPlugins::default()))
         .insert_resource(Time::<Fixed>::from_hz(STEPS_PER_SECOND))
-        .insert_resource(TimeUpdateStrategy::FixedTimesteps(1))
         .init_resource::<Held>()
         .init_resource::<Broken>()
+        .add_systems(FixedFirst, message_update_system)
         .add_systems(FixedUpdate, drive_controllers)
-        .add_systems(Last, detect_breakdown);
+        .add_systems(FixedLast, detect_breakdown);
     app.finish();
     app.cleanup();
-    // The first update has no previous time to measure from, so it advances nothing. Spend it here
-    // or every trace would start one frame late.
-    app.update();
     app
 }
 
+/// Does what `App::update` would, but only runs the fixed schedules. The others have nothing to do in
+/// a simulation and still take a good part of the frame in a small level.
 pub(crate) fn step(app: &mut App, held: &BTreeSet<&str>) -> Result<Vec<Event>, Breakdown> {
-    app.world_mut().resource_mut::<Held>().0 = held.iter().map(|&it| it.to_owned()).collect();
-    app.update();
+    let world = app.world_mut();
+    world.resource_mut::<Held>().0 = held.iter().map(|&it| it.to_owned()).collect();
+    let mut fixed = world.resource_mut::<Time<Fixed>>();
+    let timestep = fixed.timestep();
+    fixed.advance_by(timestep);
+    let time = fixed.as_generic();
+    *world.resource_mut::<Time>() = time;
+    world.run_schedule(FixedMain);
+    world.clear_trackers();
     if let Some(id) = app.world().resource::<Broken>().0 {
         return Err(Breakdown(id));
     }
@@ -152,4 +159,33 @@ fn rests_on(collider: &Collider, at: &Transform, ground: &Collider, ground_at: &
         GROUND_REACH,
     );
     matches!(contact, Ok(Some(contact)) if contact.global_normal2(ground_at.rotation).y > GROUND_SLOPE)
+}
+
+#[cfg(test)]
+mod tests {
+    use avian3d::prelude::{CollisionEnd, CollisionEventsEnabled};
+
+    use super::*;
+
+    #[test]
+    fn a_long_run_keeps_no_old_messages_or_removals() {
+        let mut app = app();
+        let crate_at = |y, body: RigidBody| {
+            let place = Transform::from_xyz(0.0, y, 0.0);
+            let shape = Collider::cuboid(1.0, 1.0, 1.0);
+            (body, shape, CollisionEventsEnabled, place)
+        };
+        app.world_mut().spawn(crate_at(0.0, RigidBody::Static));
+        for _ in 0..20 {
+            let other = app
+                .world_mut()
+                .spawn(crate_at(0.9, RigidBody::Dynamic))
+                .id();
+            step(&mut app, &BTreeSet::new()).unwrap();
+            app.world_mut().despawn(other);
+        }
+        // Those of the last despawn, and the message of the one before, which Bevy keeps for a frame.
+        assert_eq!(app.world().removed::<Collider>().count(), 1);
+        assert_eq!(app.world().resource::<Messages<CollisionEnd>>().len(), 2);
+    }
 }

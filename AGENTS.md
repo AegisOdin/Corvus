@@ -41,6 +41,8 @@ A claim about speed needs `cargo bench --bench speed` before and after. See `CON
   test; never commit golden positions.
 - Euler angles do not survive a trip through a quaternion. Anything that writes `Transform.rotation`
   in `engine-bevy` must keep the `Euler` cache right, or rollbacks stop being exact.
+- `simulation::step` runs Bevy's fixed schedules and no others. A system in `Update`, `PostUpdate` or
+  `Last` never runs, and `GlobalTransform` lags one step behind `Transform`.
 - avian3d search trees and contacts only catch up during a step. Code that runs before the first one,
   such as `raycast`, must work from `Transform` and `Collider` directly.
 - Extreme bodies can overflow avian3d even when each value is within bounds. `simulation::step` turns
