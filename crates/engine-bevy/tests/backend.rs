@@ -248,6 +248,25 @@ fn stacks_stay_up() {
     }
 }
 
+#[test]
+fn slow_kinematic_bodies_keep_moving_and_carry_their_load() {
+    let platform = r#"{"cmd":"spawn","fields":{"RigidBody.kind":"kinematic","RigidBody.vel":[0.1,0,0],"Collider.size":[4,1,4]}}"#;
+    let load =
+        r#"{"cmd":"spawn","add":["RigidBody","Collider"],"fields":{"Transform.pos":[0,1,0]}}"#;
+    let turn =
+        r#"{"cmd":"spawn","fields":{"RigidBody.kind":"kinematic","RigidBody.spin":[0,0.14,0]}}"#;
+    let simulate = r#"{"cmd":"simulate","frames":600,"watch":[]}"#;
+    let alone = engine(&[platform, simulate]);
+    let loaded = engine(&[platform, load, simulate]);
+    for (world, id) in [(&alone, 1), (&loaded, 1), (&loaded, 2)] {
+        let x = number(world, id, "Transform", "pos", 0);
+        assert!((x - 1.0).abs() < 0.01, "body {id} moved {x} m");
+    }
+    let rotating = engine(&[turn, simulate]);
+    let yaw = number(&rotating, 1, "Transform", "rot", 1);
+    assert!((yaw - 1.4_f32.to_degrees()).abs() < 0.01, "{yaw}");
+}
+
 /// Fails without continuous collision detection, and with fewer than three substeps.
 #[test]
 fn fast_bodies_do_not_pass_through_a_thin_floor() {
