@@ -3,7 +3,7 @@
 use avian3d::dynamics::solver::islands::{BodyIslandNode, WakeIslands};
 use avian3d::prelude::{
     AngularVelocity, CoefficientCombine, Collider, CollisionEventsEnabled, ContactGraph, Friction,
-    LinearVelocity, LockedAxes, Position, RigidBody, Rotation, Sensor,
+    LinearVelocity, LockedAxes, Position, RigidBody, Rotation, Sensor, SleepThreshold,
 };
 use bevy::ecs::component::Mutable;
 use bevy::prelude::{
@@ -427,6 +427,13 @@ pub(crate) fn spawn(
     }
     if let Some(body) = body {
         entity.insert(body);
+        if body.0.is_kinematic() {
+            // Only rest may put a driven body to sleep. Avian compares squared speeds with strict <.
+            entity.insert(SleepThreshold {
+                linear: f32::MIN_POSITIVE.sqrt(),
+                angular: f32::MIN_POSITIVE.sqrt(),
+            });
+        }
     } else if shape.is_some() {
         entity.insert((RigidBody::Static, ImpliedBody));
     }
