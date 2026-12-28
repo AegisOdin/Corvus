@@ -27,13 +27,11 @@ The traits live in `crates/engine-core/src/ports.rs`, with their contracts in th
 | `SimulationRunner` | Advance one 1/60 s step with the held actions and return its events | `engine-bevy` |
 | `ScriptRuntime` | Load gameplay scripts, restart them for each run, call them around each step | `engine-scripting` |
 | `Renderer` | Draw a `WorldState` to a PNG file | `engine-bevy` |
-| `AssetStore` | Make asset files available to components | `engine-bevy` |
+| `AssetStore` | Tell whether the files that components name can be used | `engine-bevy` |
 
-`WorldBackend`, `SimulationRunner` and `Renderer` have a second, tiny implementation in
-`crates/engine-core/tests/engine/memory.rs`, which can draw nothing and says so. Read it first if you plan
-to write a backend.
-`ScriptRuntime` has one for `()`, an engine without scripts. `AssetStore` has none until phase 5, so
-expect its signature to move.
+All but `ScriptRuntime` have a second, tiny implementation in `crates/engine-core/tests/engine/memory.rs`,
+which can draw nothing and says so. Read it first if you plan to write a backend. `ScriptRuntime` has one
+for `()`, an engine without scripts.
 
 Ports stay small on purpose. Defaults, type checks, snapshots, diffs, scene files, input timing and the
 frame loop live in `engine-core`, so a new backend inherits them. Scripts reach entities only through
@@ -77,6 +75,14 @@ frame loop live in `engine-core`, so a new backend inherits them. Scripts reach 
   one before the first `capture`.
 - **Rendering cannot reach the simulation.** `Renderer` gets a copy of the world. `engine-bevy` draws it
   in a second `App`, kept from one capture to the next, and the `App` that simulates has no render plugin.
+- **Only assignments, `load` and pictures read assets.** `World` asks `AssetStore` when a command or
+  a script assigns `Model.path`, and `load` asks for every model of a scene. Whatever else touches
+  the entity, a run and a rollback included, handles the path as text. A run therefore depends on a
+  file only if one of its scripts assigns it, and then only on whether it is good.
+- **Nothing decodes a mesh before a picture needs it.** To check a model, `engine-bevy` packs it into one
+  GLB in memory with all the files it refers to, which finds what is missing or does not fit. It reads
+  no more of the content than the indices of the triangles and the headers of the images. A capture does
+  the same and gives Bevy those very bytes, unless they are the ones that it already decoded.
 
 ## Why Luau
 

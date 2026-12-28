@@ -258,6 +258,14 @@ fn mistakes_are_explained_where_they_happen() {
             "Transform.pos must be finite",
         ),
         (
+            "world.set(2, 'Model.path', 'no/crate.glb')",
+            "no/crate.glb: does not exist",
+        ),
+        (
+            "world.spawn({ Model = {} })",
+            "Model.path: must name a .glb or .gltf file",
+        ),
+        (
             "world.add(2, 'Ghost')",
             "component Ghost is not in the schema",
         ),

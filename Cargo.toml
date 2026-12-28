@@ -16,8 +16,11 @@ engine-scripting = { path = "crates/engine-scripting" }
 # Default features stay off: avian3d's pull in the renderer and `parallel`, whose
 # thread scheduling we do not want anywhere near bit-exact replays.
 avian3d = { version = "0.8.0", default-features = false, features = ["3d", "parry-f32", "enhanced-determinism"] }
-bevy = { version = "0.20.1", default-features = false, features = ["bevy_pbr", "std"] }
+base64 = "0.23.1"
+bevy = { version = "0.20.1", default-features = false, features = ["bevy_gltf", "bevy_pbr", "jpeg", "png", "std"] }
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
 mlua = { version = "0.12.3", features = ["luau"] }
+percent-encoding = "2.3.2"
 png = "0.18.1"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
@@ -25,9 +28,11 @@ thiserror = "2.0.24"
 wgpu = { version = "30.0.2", default-features = false }
 
 # Dependencies behave as in the released binary. In debug builds avian3d and its math crates would
-# end the session when a number overflows, which `engine-bevy` detects and reports by itself.
+# end the session when a number overflows, which `engine-bevy` detects and reports by itself, and the
+# gltf crate would when a file gives a wrong length.
 [profile.dev.package."*"]
 debug-assertions = false
+overflow-checks = false
 
 [workspace.lints.cargo]
 unused_dependencies = "deny"

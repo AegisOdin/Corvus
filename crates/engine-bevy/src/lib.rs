@@ -1,6 +1,7 @@
 //! Bevy adapter for the `engine-core` ports. Its public API must not expose Bevy types.
 
 mod components;
+mod models;
 mod render;
 mod simulation;
 
@@ -9,14 +10,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use avian3d::prelude::{Collider, Sensor};
 use bevy::prelude::{App, Entity, EntityRef, Transform};
 use engine_core::{
-    Breakdown, RejectedEntity, RejectedValue, RenderError, Renderer, SimulationRunner,
-    WorldBackend, WorldState,
+    AssetError, AssetStore, Breakdown, RejectedEntity, RejectedValue, RenderError, Renderer,
+    SimulationRunner, WorldBackend, WorldState,
 };
 use engine_protocol::{
     Capture, ComponentValue, Components, EntityId, Event, FieldPath, Hit, Query, Ray, Row,
 };
 
-use components::{Gameplay, neutral, vector};
+use components::{Stored, neutral, vector};
 use render::Studio;
 
 pub struct BevyBackend {
@@ -66,7 +67,7 @@ impl BevyBackend {
             })
             .chain(
                 entity
-                    .get::<Gameplay>()
+                    .get::<Stored>()
                     .into_iter()
                     .flat_map(|it| it.0.clone()),
             )
@@ -245,9 +246,17 @@ impl Renderer for BevyBackend {
             Some(studio) => studio,
             None => Studio::new()?,
         };
-        // After a failure the studio is not put back, and the next capture starts with a new one.
-        let pixels = studio.shoot(world, capture)?;
-        self.studio = Some(studio);
-        render::write(capture, &pixels)
+        let pixels = studio.shoot(world, capture);
+        // After the GPU failed the studio is not put back, and the next capture starts with a new one.
+        if !matches!(pixels, Err(RenderError::Failed(_))) {
+            self.studio = Some(studio);
+        }
+        render::write(capture, &pixels?)
+    }
+}
+
+impl AssetStore for BevyBackend {
+    fn check_model(&self, path: &str) -> Result<(), AssetError> {
+        models::read(path).map(drop)
     }
 }

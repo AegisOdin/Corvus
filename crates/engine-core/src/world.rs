@@ -4,7 +4,12 @@ use engine_protocol::{
     ComponentValue, Components, EntityId, FieldPath, Hit, Query, Ray, Row, Spawn, Vec3,
 };
 
-use crate::{error::EngineError, ports::WorldBackend};
+use crate::{
+    error::EngineError,
+    ports::{RejectedValue, WorldBackend},
+};
+
+pub(crate) const MODEL: &str = "Model";
 
 /// All ids stay below it, so the next id can reach it but not pass it. Scripts see ids as doubles,
 /// which cannot tell larger integers apart.
@@ -85,6 +90,9 @@ impl<'a> World<'a> {
         }
         let mut components = Components::new();
         apply(self.schema, &mut components, &spawn.add, &spawn.fields)?;
+        if let Some(path) = model(&components) {
+            self.check_model(path)?;
+        }
         Ok(self.backend.spawn(&components)?)
     }
 
@@ -95,29 +103,59 @@ impl<'a> World<'a> {
         remove: &[String],
         fields: &BTreeMap<FieldPath, ComponentValue>,
     ) -> Result<(), EngineError> {
-        // Nearly every edit of a script is like this. It need not read the whole entity.
+        // Nearly every edit of a script is like this. It need not read the whole entity. A model takes
+        // the long way, where its file is checked.
         if add.is_empty()
             && remove.is_empty()
             && fields.len() == 1
             && let Some((path, value)) = fields.first_key_value()
+            && path.component != MODEL
             && self.backend.has(id, &path.component)
         {
             let value = checked(path, known_field(self.schema, path)?, value)?;
             return Ok(self.backend.write_field(id, path, &value)?);
         }
         let mut components = self.read(id)?;
+        let had_model = components.contains_key(MODEL);
         apply(self.schema, &mut components, add, fields)?;
         for name in remove {
             known_component(self.schema, name)?;
             components.remove(name);
         }
+        if (!had_model || fields.keys().any(|path| path.component == MODEL))
+            && let Some(path) = model(&components)
+        {
+            self.check_model(path)?;
+        }
         Ok(self.backend.write(id, &components)?)
+    }
+
+    /// Reads the disk, so nobody but whoever assigns a model should have to wait for it.
+    pub(crate) fn check_model(&self, path: &str) -> Result<(), EngineError> {
+        if path.is_empty() {
+            return Err(EngineError::Rejected(RejectedValue {
+                path: FieldPath {
+                    component: MODEL.to_owned(),
+                    field: "path".to_owned(),
+                },
+                reason: "must name a .glb or .gltf file".to_owned(),
+            }));
+        }
+        Ok(self.backend.check_model(path)?)
     }
 
     pub fn despawn(&mut self, id: EntityId) -> Result<(), EngineError> {
         self.read(id)?;
         self.backend.despawn(id);
         Ok(())
+    }
+}
+
+/// The path of the file that the entity shows.
+pub(crate) fn model(components: &Components) -> Option<&str> {
+    match components.get(MODEL)?.get("path")? {
+        ComponentValue::Text(path) => Some(path),
+        _ => None,
     }
 }
 

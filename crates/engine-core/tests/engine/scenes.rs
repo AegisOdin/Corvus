@@ -155,6 +155,7 @@ fn a_broken_scene_names_the_line_and_changes_nothing() {
         "  Transform pos=1,2,3",
         "entity 4",
         "  Goal",
+        "  Model path=\"crate.glb\"",
     ];
     let values = "true, false, a number, x,y,z or \"text\"";
     let cases = [
@@ -274,6 +275,8 @@ fn a_broken_scene_names_the_line_and_changes_nothing() {
         (7, "Enemy hp=1", "entity 1 has Enemy twice"),
         (8, "entity 1", "entity 1 appears twice"),
         (9, "Health current=-1", "Health.current: must be 0 or more"),
+        (10, "Model path=\"tree.glb\"", "tree.glb: does not exist"),
+        (10, "Model", "Model.path: must name a .glb or .gltf file"),
     ];
     let mut engine = engine(&[
         r#"{"cmd":"define","component":"Enemy","fields":{"name":"rat"}}"#,

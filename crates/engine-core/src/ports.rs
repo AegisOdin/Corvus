@@ -22,12 +22,12 @@ pub struct RejectedEntity {
     pub value: RejectedValue,
 }
 
-/// Storage for entities. Callers validate names and types against [`schema`](Self::schema) first.
-/// A method that returns an error leaves the world untouched.
-pub trait WorldBackend {
+/// Storage for entities. Callers validate names and types against [`schema`](Self::schema) first,
+/// and models with [`AssetStore`]. A method that returns an error leaves the world untouched.
+pub trait WorldBackend: AssetStore {
     /// The components that the backend itself understands, with their default values. Must include
-    /// `Transform.pos`, a vec3 in world space. Any other component is gameplay data, which the
-    /// backend stores and returns as given.
+    /// `Transform.pos`, a vec3 in world space, and `Model.path`, a text that is empty by default.
+    /// Any other component is gameplay data, which the backend stores and returns as given.
     fn schema(&self) -> &Components;
 
     /// Returns matches in any order.
@@ -93,6 +93,9 @@ pub enum RenderError {
     NoGpu(String),
     #[error("the GPU failed: {0}")]
     Failed(String),
+    /// A model broke or vanished after somebody assigned it.
+    #[error(transparent)]
+    Asset(#[from] AssetError),
     #[error("{path}: {reason}")]
     Unwritable { path: String, reason: String },
 }
@@ -158,15 +161,18 @@ impl ScriptRuntime for () {
     }
 }
 
+/// A file that is missing or broken.
 #[derive(Debug, thiserror::Error)]
-pub enum AssetError {
-    #[error("{0} does not exist")]
-    NotFound(String),
-    #[error("{path}: {reason}")]
-    Unreadable { path: String, reason: String },
+#[error("{path}: {reason}")]
+pub struct AssetError {
+    pub path: String,
+    pub reason: String,
 }
 
+/// The files that components name, relative to the directory where the engine runs.
 pub trait AssetStore {
-    /// Makes the file at `path`, relative to the project, available to components that name it.
-    fn load(&mut self, path: &str) -> Result<(), AssetError>;
+    /// Finds out whether the file at `path`, and every other file that it refers to, can be shown as
+    /// a model. Called when somebody assigns `Model.path`, and at no other time: runs and rollbacks
+    /// must not depend on what is on the disk. Leaves the expensive decoding to [`Renderer::draw`].
+    fn check_model(&self, path: &str) -> Result<(), AssetError>;
 }

@@ -12,6 +12,8 @@ use bevy::prelude::{
 use engine_core::RejectedValue;
 use engine_protocol::{ComponentValue, Components, EntityId, FieldPath, Vec3 as NeutralVec3};
 
+const MODEL: &str = "Model";
+
 const BODIES: [(&str, RigidBody); 3] = [
     ("dynamic", RigidBody::Dynamic),
     ("kinematic", RigidBody::Kinematic),
@@ -67,9 +69,10 @@ pub(crate) enum ShapeKind {
 #[derive(Component)]
 struct ImpliedBody;
 
-/// Components defined by the game, which mean nothing to Bevy or avian3d.
+/// Components that the simulation only stores: those defined by the game, and `Model`. Changing them
+/// must not touch the body.
 #[derive(Component)]
-pub(crate) struct Gameplay(pub Components);
+pub(crate) struct Stored(pub Components);
 
 /// Remembers the angles behind a rotation. Converting them to a quaternion and back loses bits,
 /// and a rollback has to restore the exact values.
@@ -103,6 +106,7 @@ pub(crate) fn schema() -> Components {
                 ("speed", ComponentValue::Float(5.0)),
             ],
         ),
+        component(MODEL, &[("path", text(""))]),
         component(
             "RigidBody",
             &[
@@ -129,7 +133,7 @@ pub(crate) fn has(entity: EntityRef, component: &str) -> bool {
         "RigidBody" => entity.contains::<RigidBody>() && !entity.contains::<ImpliedBody>(),
         "Transform" => entity.contains::<Transform>(),
         _ => entity
-            .get::<Gameplay>()
+            .get::<Stored>()
             .is_some_and(|it| it.0.contains_key(component)),
     }
 }
@@ -153,7 +157,7 @@ pub(crate) fn field(entity: EntityRef, component: &str, field: &str) -> Option<C
         ("Transform", "rot") => vec3(degrees(entity)?),
         ("Transform", "scale") => vec3(entity.get::<Transform>()?.scale),
         _ => entity
-            .get::<Gameplay>()?
+            .get::<Stored>()?
             .0
             .get(component)?
             .get(field)?
@@ -243,8 +247,12 @@ pub(crate) fn update(
     before: &Components,
     after: &Components,
 ) -> bool {
+    // Only `spawn` brings along what a model requires.
+    if after.contains_key(MODEL) && !after.contains_key("Transform") {
+        return false;
+    }
     let mut changes = Vec::new();
-    for component in schema.keys() {
+    for component in schema.keys().filter(|it| *it != MODEL) {
         let (old, new) = match (before.get(component), after.get(component)) {
             (None, None) => continue,
             (Some(old), Some(new)) => (old, new),
@@ -260,7 +268,7 @@ pub(crate) fn update(
     for change in changes {
         change.apply(entity);
     }
-    entity.insert(gameplay(schema, after));
+    entity.insert(stored(schema, after));
     true
 }
 
@@ -271,7 +279,7 @@ pub(crate) fn update_field(
     FieldPath { component, field }: &FieldPath,
     value: &ComponentValue,
 ) -> Result<bool, RejectedValue> {
-    if let Some(mut own) = entity.get_mut::<Gameplay>()
+    if let Some(mut own) = entity.get_mut::<Stored>()
         && let Some(old) = own.0.get_mut(component).and_then(|it| it.get_mut(field))
     {
         old.clone_from(value);
@@ -355,15 +363,23 @@ fn modify<T: Component<Mutability = Mutable>>(
     }
 }
 
-fn gameplay(schema: &Components, components: &Components) -> Gameplay {
-    let own = components
+fn is_stored(schema: &Components, component: &str) -> bool {
+    component == MODEL || !schema.contains_key(component)
+}
+
+fn stored(schema: &Components, components: &Components) -> Stored {
+    let stored = components
         .iter()
-        .filter(|(name, _)| !schema.contains_key(*name));
-    Gameplay(own.map(|(name, it)| (name.clone(), it.clone())).collect())
+        .filter(|(name, _)| is_stored(schema, name));
+    Stored(
+        stored
+            .map(|(name, it)| (name.clone(), it.clone()))
+            .collect(),
+    )
 }
 
 /// Creates an entity, or nothing at all if any value is rejected. Adds the components that others
-/// require: a body and a collider need a place, and a controller needs a body.
+/// require: a body, a collider and a model need a place, and a controller needs a body.
 pub(crate) fn spawn(
     world: &mut World,
     schema: &Components,
@@ -387,11 +403,11 @@ pub(crate) fn spawn(
         body.get_or_insert_default();
     }
     let mut place = source.read("Transform", transform)?;
-    if shape.is_some() || body.is_some() {
+    if shape.is_some() || body.is_some() || components.contains_key(MODEL) {
         place.get_or_insert_with(|| at_rest(Transform::IDENTITY, Vec3::ZERO));
     }
 
-    let mut entity = world.spawn((Id(id), gameplay(schema, components)));
+    let mut entity = world.spawn((Id(id), stored(schema, components)));
     if let Some((transform, euler)) = place {
         entity.insert((transform, euler));
         if shape.is_some() || body.is_some() {
@@ -460,27 +476,42 @@ fn shape(it: Fields) -> Result<(Shape, bool), RejectedValue> {
 }
 
 /// What a picture shows of an entity.
-pub(crate) struct Look {
-    pub place: Transform,
+pub(crate) enum Look<'a> {
+    /// The path of a file.
+    Model(&'a str),
+    Graybox(Graybox),
+}
+
+/// A collider without a model.
+pub(crate) struct Graybox {
     pub shape: Shape,
     pub sensor: bool,
     pub moves: bool,
 }
 
-/// Nothing for an entity without a collider, or one that physics threw out of the numbers.
-pub(crate) fn look(components: &Components) -> Option<Look> {
+/// Nothing for an entity with neither a model nor a collider, or one that physics threw out of the
+/// numbers.
+pub(crate) fn look(components: &Components) -> Option<(Transform, Look<'_>)> {
     let source = Source(components);
-    let (shape, sensor) = source.read("Collider", shape).ok()??;
     let (place, _) = source.read("Transform", transform).ok()??;
+    if !place.is_finite() {
+        return None;
+    }
+    let model = components.get(MODEL).and_then(|it| it.get("path"));
+    if let Some(ComponentValue::Text(path)) = model {
+        return Some((place, Look::Model(path)));
+    }
+    let (shape, sensor) = source.read("Collider", shape).ok()??;
     let body = source
         .read("RigidBody", |it| it.one_of("kind", &BODIES))
         .ok()?;
-    place.is_finite().then_some(Look {
-        place,
+    let moves = body.is_some_and(|it| !it.is_static());
+    let graybox = Graybox {
         shape,
         sensor,
-        moves: body.is_some_and(|it| !it.is_static()),
-    })
+        moves,
+    };
+    Some((place, Look::Graybox(graybox)))
 }
 
 fn collider(Shape { kind, size }: Shape) -> Collider {

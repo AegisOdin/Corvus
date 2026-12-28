@@ -36,8 +36,13 @@ A claim about speed needs `cargo bench --bench speed` before and after. See `CON
 
 - Keep `default-features = false` on `bevy` and `avian3d`. The avian3d defaults enable the renderer
   and parallel solving.
-- `bevy_pbr` is the only bevy feature that pictures need. Others add shaders, and the first capture
-  waits for all of them. Never add `multi_threaded`: it would reach the simulation too.
+- Pictures need no bevy features but `bevy_pbr`, `bevy_gltf`, `jpeg` and `png`. Others add shaders, and the
+  first capture waits for all of them. Never add `multi_threaded`: it would reach the simulation too.
+- Bevy can only spawn a glTF scene with `serialize` and `reflect_auto_register`, which slow down every
+  `App`, and there is a new one for each run. `render.rs` copies the nodes by itself.
+- The `gltf` crate and `bevy_gltf` panic on some broken files. `models.rs` must reject those it can before
+  anything asks for them; bevy catches what is left while it loads. Nothing catches a stack overflow or
+  an allocation that fails, so `models.rs` also limits the depth of the nodes and the size of accessors.
 - Render plugins belong in the `App` of `render.rs`, never in the one that simulates.
 - bevy panics when it finds no GPU, so `render.rs` looks for one first. To test without a GPU, run
   `corvus` with `WGPU_BACKEND=gl`, which is not compiled in.

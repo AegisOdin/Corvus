@@ -2,6 +2,8 @@
 
 #![allow(clippy::unwrap_used)]
 
+mod models;
+
 use std::{
     fs,
     io::Cursor,
@@ -18,6 +20,7 @@ type Pixel = [u8; 3];
 const FRONT: &str = r#""from":[0,0,20],"at":[0,0,0],"ortho":10,"size":[100,100]"#;
 const TOP: &str = r#""from":[0,20,0],"at":[0,0,0],"ortho":10,"size":[100,100]"#;
 
+#[derive(PartialEq)]
 struct Picture {
     width: usize,
     pixels: Vec<Pixel>,
@@ -73,10 +76,15 @@ fn run(engine: &mut Engine, commands: &[&str]) -> String {
     last
 }
 
-/// Nothing on a machine that cannot draw. `name` keeps tests out of each other's files.
-fn capture(engine: &mut Engine, name: &str, view: &str) -> Option<Picture> {
+/// `name` keeps tests out of each other's files.
+fn path_of(name: &str) -> String {
     let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
-    let path = path.to_str().unwrap().replace('\\', "/");
+    path.to_str().unwrap().replace('\\', "/")
+}
+
+/// Nothing on a machine that cannot draw.
+fn capture(engine: &mut Engine, name: &str, view: &str) -> Option<Picture> {
+    let path = path_of(name);
     let _ = fs::remove_file(&path);
     let response = engine.respond(&format!(r#"{{"cmd":"capture","path":"{path}",{view}}}"#));
     let response = response.to_string();
@@ -236,7 +244,7 @@ fn a_picture_does_not_depend_on_earlier_ones() {
         capture(&mut used, "used.png", FRONT);
     }
     let picture = capture(&mut used, "used.png", view).unwrap();
-    assert!(picture.pixels == expected.pixels);
+    assert!(picture == expected);
 }
 
 /// Every place where a capture could leave a trace, next to a session that never captures.

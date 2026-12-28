@@ -97,6 +97,7 @@ is in the golden files of [`engine-protocol`](crates/engine-protocol/tests/golde
 | `RigidBody` | `kind`: `dynamic`, `static` or `kinematic`; `vel` in m/s; `spin` in rad/s |
 | `Collider` | `shape`: `cuboid`, `sphere` or `capsule`; `size` of its bounding box; `sensor` |
 | `Controller` | `speed` and `jump` in m/s. Obeys `MoveLeft`, `MoveRight`, `MoveForward`, `MoveBack`, `Jump` |
+| `Model` | `path` of the [glTF file](#models) that pictures show in place of the collider |
 
 A collider without a `RigidBody` is a static obstacle. A sensor lets bodies through and reports
 `Trigger(sensor,body)`.
@@ -141,8 +142,8 @@ function on_trigger(sensor, body) end -- a body entered a sensor
 
 Scripts keep nothing between runs. State that must last, or that another script needs, belongs in a
 component, where `query`, `diff` and `rollback` see it too. `math.random` follows the seed of the run.
-There is no access to files, the network or the clock. A script that fails stops the run on that frame and
-leaves the world as it was then.
+There is no access to files, the network or the clock, except that setting `Model.path` fails if the file
+is not a good model. A script that fails stops the run on that frame and leaves the world as it was then.
 
 Runs repeat exactly as long as scripts avoid memory addresses: do not call `tostring` on a table, and do
 not loop with `pairs` over a table that has tables or functions as keys.
@@ -215,9 +216,9 @@ high, unless `ortho` asks for an orthographic one of that many meters. `size` is
 side, and 640 by 360 by default. The path is relative to the directory where `corvus` runs, and a file
 that is already there is replaced. A view from straight above has x to the right and -z at the top.
 
-Every entity with a `Collider` shows as its shape. Dynamic and kinematic bodies have vivid colors, the
-scenery has dull ones, and sensors are translucent. The color depends only on the id, so an entity keeps
-it from one picture to the next.
+Every entity with a `Collider` shows as its shape, unless it has a [`Model`](#models). Dynamic and
+kinematic bodies have vivid colors, the scenery has dull ones, and sensors are translucent. The color
+depends only on the id, so an entity keeps it from one picture to the next.
 
 The first capture of a session starts the GPU, which takes from half a second to several seconds; later
 ones take milliseconds. A software driver such as `mesa-vulkan-drivers` on Ubuntu is enough. Without any,
@@ -225,6 +226,33 @@ ones take milliseconds. A software driver such as `mesa-vulkan-drivers` on Ubunt
 
 Two pictures of the same world are equal, except where bodies overlap exactly. Which of two sensors with
 the same center, or of two surfaces in the same plane, is in front can change after an edit.
+
+## Models
+
+An entity with a `Model` shows a glTF file, with or without a `Collider`:
+
+```json
+{"cmd":"set","id":4,"fields":{"Model.path":"models/goal.glb"}}
+```
+
+The path is relative to the directory where `corvus` runs. The origin of the file goes to `Transform.pos`,
+one unit is one meter and +y is up. Models mean nothing to physics: a tree without a `Collider` stops
+nobody, and a model does not take the size of the collider.
+
+Both `.glb` and `.gltf` work, with PNG or JPEG textures of up to 8192 pixels a side. Compressed meshes are
+rejected, and the cameras, lights and animations of a file are ignored.
+
+A file that is missing or broken, or that needs another one that is, answers `asset_error` with its path
+and the reason, and changes nothing:
+
+```text
+> {"cmd":"set","id":4,"fields":{"Model.path":"models/gaol.glb"}}
+!	asset_error	models/gaol.glb: does not exist
+```
+
+Files are read when a model is assigned, when a scene that shows it is loaded and when a picture is taken,
+and at no other time. An edited file shows in the next picture. If it broke in the meantime, or if it has
+damage that only drawing it reveals, `capture` answers with the same kind of error.
 
 ## Roadmap
 
