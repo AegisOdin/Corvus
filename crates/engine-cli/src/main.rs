@@ -10,6 +10,7 @@ use std::{
 
 use engine_bevy::BevyBackend;
 use engine_core::Engine;
+use engine_protocol::{Failure, Response};
 use engine_scripting::LuauRuntime;
 use mimalloc::MiMalloc;
 
@@ -63,12 +64,16 @@ fn corvus() -> Corvus {
 
 fn talk(mut corvus: Corvus) -> io::Result<()> {
     let mut output = io::stdout().lock();
-    for line in io::stdin().lock().lines() {
-        let line = line?;
-        if line.trim().is_empty() {
-            continue;
-        }
-        write!(output, "{}", corvus.respond(&line))?;
+    for line in io::stdin().lock().split(b'\n') {
+        let response = match str::from_utf8(&line?) {
+            Ok(line) if line.trim().is_empty() => continue,
+            Ok(line) => corvus.respond(line),
+            Err(_) => Response::Error(Failure {
+                code: "bad_command",
+                message: "expected UTF-8".into(),
+            }),
+        };
+        write!(output, "{response}")?;
         output.flush()?;
     }
     Ok(())

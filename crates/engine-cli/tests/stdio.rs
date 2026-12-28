@@ -10,10 +10,10 @@ use std::{
 
 /// Sends the commands and returns one response per command, without the blank line that ends it.
 fn talk(commands: &[&str]) -> Vec<String> {
-    talk_with(&[], commands)
+    talk_with(&[], commands.join("\n").as_bytes())
 }
 
-fn talk_with(variables: &[(&str, &str)], commands: &[&str]) -> Vec<String> {
+fn talk_with(variables: &[(&str, &str)], input: &[u8]) -> Vec<String> {
     let mut corvus = Command::new(env!("CARGO_BIN_EXE_corvus"))
         .envs(variables.iter().copied())
         .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
@@ -22,7 +22,7 @@ fn talk_with(variables: &[(&str, &str)], commands: &[&str]) -> Vec<String> {
         .spawn()
         .unwrap();
     let mut stdin = corvus.stdin.take().unwrap();
-    stdin.write_all(commands.join("\n").as_bytes()).unwrap();
+    stdin.write_all(input).unwrap();
     drop(stdin);
     let output = corvus.wait_with_output().unwrap();
     assert!(output.status.success());
@@ -130,6 +130,22 @@ fn errors_and_blank_lines_do_not_end_the_session() {
 }
 
 #[test]
+fn invalid_utf8_rejects_only_its_line() {
+    let responses = talk_with(
+        &[],
+        b"{\"cmd\":\"snapshot\"}\n\xff\n{\"cmd\":\"snapshot\"}\n",
+    );
+    assert_eq!(
+        responses,
+        [
+            "snapshot\t1\n",
+            "!\tbad_command\texpected UTF-8\n",
+            "snapshot\t2\n"
+        ]
+    );
+}
+
+#[test]
 fn a_capture_answers_in_one_line() {
     let path = concat!(env!("CARGO_TARGET_TMPDIR"), "/level.png").replace('\\', "/");
     let capture = format!(
@@ -161,7 +177,7 @@ fn everything_but_capture_works_without_a_gpu() {
         r#"{"cmd":"rollback","snapshot":1}"#,
         r#"{"cmd":"query","select":["Transform.pos"],"with":["Player"]}"#,
     ]);
-    let responses = talk_with(&no_gpu, &commands);
+    let responses = talk_with(&no_gpu, commands.join("\n").as_bytes());
     let [.., first, run, second, _, query] = &responses[..] else {
         panic!("{responses:?}");
     };
