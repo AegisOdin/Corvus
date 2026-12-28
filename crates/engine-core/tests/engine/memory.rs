@@ -20,8 +20,8 @@ pub struct MemoryBackend {
     touching: Option<EntityId>,
 }
 
-impl MemoryBackend {
-    pub fn new() -> Self {
+impl Default for MemoryBackend {
+    fn default() -> Self {
         let origin = ComponentValue::Vec3(Vec3::from([0.0; 3]));
         Self {
             schema: Components::from([
@@ -49,7 +49,9 @@ impl MemoryBackend {
             touching: None,
         }
     }
+}
 
+impl MemoryBackend {
     fn find(&self, tag: &str) -> Vec<(EntityId, Vec3)> {
         let tagged = self
             .state
@@ -199,10 +201,10 @@ impl WorldBackend for MemoryBackend {
 }
 
 impl SimulationRunner for MemoryBackend {
-    fn begin(&mut self) -> Result<(), RejectedEntity> {
+    fn begin(&mut self, world: &WorldState) -> Result<(), RejectedEntity> {
         self.airborne = 0;
         self.touching = None;
-        Ok(())
+        self.restore(world)
     }
 
     fn step(&mut self, held: &BTreeSet<&str>) -> Result<Vec<Event>, Breakdown> {

@@ -15,11 +15,9 @@ pub enum Response {
     /// Prints nothing for a miss.
     Raycast(Option<Hit>),
     Diff(Vec<Change>),
-    /// A run that fails reports everything up to that point first.
-    Trace {
-        events: Vec<TraceEvent>,
-        failure: Option<Failure>,
-    },
+    Trace(Trace),
+    /// One line per run, which starts with its index.
+    Traces(Vec<Trace>),
     Snapshot(SnapshotId),
     /// The file that now holds the picture, and the size of the picture in pixels.
     Captured {
@@ -67,6 +65,13 @@ pub enum Change {
     Despawned {
         id: EntityId,
     },
+}
+
+/// What happened in a run. One that fails reports everything up to that point first.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Trace {
+    pub events: Vec<TraceEvent>,
+    pub failure: Option<Failure>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -136,12 +141,30 @@ impl fmt::Display for Response {
                     writeln!(f, "{change}")?;
                 }
             }
-            Self::Trace { events, failure } => {
+            Self::Trace(Trace { events, failure }) => {
                 for TraceEvent { frame, event } in events {
                     writeln!(f, "{frame}\t{event}")?;
                 }
                 if let Some(failure) = failure {
                     writeln!(f, "{failure}")?;
+                }
+            }
+            Self::Traces(traces) => {
+                for (index, Trace { events, failure }) in traces.iter().enumerate() {
+                    index.fmt(f)?;
+                    for TraceEvent { frame, event } in events {
+                        write!(f, "\t{frame}:")?;
+                        // On its own line, this event takes two cells.
+                        if let Event::Print(text) = event {
+                            write_call(f, event.name(), text)?;
+                        } else {
+                            event.fmt(f)?;
+                        }
+                    }
+                    if let Some(failure) = failure {
+                        write!(f, "\t{failure}")?;
+                    }
+                    writeln!(f)?;
                 }
             }
             Self::Snapshot(id) => writeln!(f, "snapshot\t{id}")?,
@@ -202,16 +225,18 @@ impl fmt::Display for Event {
             Self::Collision(a, b) | Self::Trigger(a, b) => {
                 write!(f, "{}({a},{b})", self.name())
             }
-            Self::Signal { name, argument } => {
-                write_escaped(f, name)?;
-                f.write_str("(")?;
-                write_escaped(f, argument)?;
-                f.write_str(")")
-            }
+            Self::Signal { name, argument } => write_call(f, name, argument),
             Self::Print(text) => {
                 f.write_str("print\t")?;
                 write_escaped(f, text)
             }
         }
     }
+}
+
+fn write_call(f: &mut fmt::Formatter<'_>, name: &str, argument: &str) -> fmt::Result {
+    write_escaped(f, name)?;
+    f.write_str("(")?;
+    write_escaped(f, argument)?;
+    f.write_str(")")
 }

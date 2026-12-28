@@ -3,6 +3,7 @@
 mod engine;
 mod error;
 mod ports;
+mod run;
 mod scene;
 mod state;
 mod world;
@@ -11,7 +12,7 @@ pub use engine::Engine;
 pub use error::EngineError;
 pub use ports::{
     AssetError, AssetStore, Breakdown, Frame, RejectedEntity, RejectedValue, RenderError, Renderer,
-    ScriptError, ScriptRuntime, SimulationRunner, WorldBackend,
+    ScriptError, ScriptRuntime, SimulationRunner, Source, WorldBackend,
 };
 pub use state::{WorldState, diff};
 pub use world::World;

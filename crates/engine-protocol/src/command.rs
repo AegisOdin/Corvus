@@ -55,6 +55,7 @@ pub enum Command {
         path: String,
     },
     Simulate(Simulation),
+    Playtest(Playtest),
     Capture(Capture),
 }
 
@@ -141,6 +142,28 @@ pub struct Simulation {
     /// Names of the events to report. Required, so that nobody mistakes an unwatched run for an
     /// uneventful one. An unknown name matches nothing: scripts invent signal names as they run.
     pub watch: Vec<String>,
+}
+
+/// Plays the level once per variant, each time from the current world, and leaves the world as it is.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Playtest {
+    pub frames: u32,
+    /// What every variant holds, besides its own inputs.
+    #[serde(default)]
+    pub inputs: Vec<InputSpan>,
+    /// As in [`Simulation`].
+    pub watch: Vec<String>,
+    pub variants: Vec<Variant>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Variant {
+    #[serde(default)]
+    pub seed: u64,
+    #[serde(default)]
+    pub inputs: Vec<InputSpan>,
 }
 
 /// Holds an action from frame `from` up to, but not including, frame `until`.

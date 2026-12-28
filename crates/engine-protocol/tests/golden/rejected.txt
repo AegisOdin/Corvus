@@ -1,7 +1,7 @@
 EOF while parsing an object at column 15
 expected ident at column 2
 missing field `cmd`
-unknown variant `teleport`, expected one of `schema`, `query`, `raycast`, `define`, `spawn`, `set`, `despawn`, `diff`, `snapshot`, `commit`, `rollback`, `scripts`, `save`, `load`, `simulate`, `capture`
+unknown variant `teleport`, expected one of `schema`, `query`, `raycast`, `define`, `spawn`, `set`, `despawn`, `diff`, `snapshot`, `commit`, `rollback`, `scripts`, `save`, `load`, `simulate`, `playtest`, `capture`
 unknown field `verbose`, there are no fields
 unknown field `selct`, expected one of `select`, `with`, `without`, `near`, `in_aabb`
 `Transform` is not a field path like `Transform.pos`
@@ -11,5 +11,7 @@ invalid value: integer `-1`, expected u64
 expected a bool, a number, a string or [x,y,z]
 missing field `watch`
 invalid length 2, expected a tuple of size 3
+missing field `variants`
+unknown field `sead`, expected `seed` or `inputs`
 missing field `at`
 invalid value: integer `-1`, expected u32

@@ -1,0 +1,167 @@
+//! Runs of the level: one on the world of the session, or many at once on copies of it.
+
+use std::{
+    collections::BTreeSet,
+    panic,
+    sync::atomic::{AtomicUsize, Ordering},
+    thread,
+};
+
+use engine_protocol::{Components, Event, Failure, InputSpan, Playtest, Trace, TraceEvent};
+
+use crate::{
+    error::EngineError,
+    ports::{Frame, ScriptRuntime, SimulationRunner, Source, WorldBackend},
+    state::WorldState,
+    world::World,
+};
+
+/// What all the variants of a level have in common.
+pub(crate) struct Setup<'a> {
+    pub world: &'a WorldState,
+    pub schema: &'a Components,
+    pub scripts: &'a [Source],
+    pub frames: u32,
+    /// The names of the events to report. What scripts print is always reported.
+    pub watch: &'a [String],
+}
+
+impl Setup<'_> {
+    /// Leaves `backend` as the run ended. An error means that it did not start.
+    pub fn play<B: WorldBackend + SimulationRunner, S: ScriptRuntime>(
+        &self,
+        backend: &mut B,
+        scripts: &mut S,
+        seed: u64,
+        inputs: &[&InputSpan],
+    ) -> Result<Trace, EngineError> {
+        let is_watched = |event: &Event| {
+            matches!(event, Event::Print(_)) || self.watch.iter().any(|it| it == event.name())
+        };
+        scripts.begin(self.scripts, seed)?;
+        backend.begin(self.world)?;
+        let mut trace = Vec::new();
+        for frame in 0..self.frames {
+            let held = inputs
+                .iter()
+                .filter(|span| (span.from..span.until).contains(&frame))
+                .map(|span| span.action.as_str())
+                .collect();
+            let mut events = Vec::new();
+            let result = self.step(backend, scripts, frame, &held, &mut events);
+            let events = events.into_iter().filter(&is_watched);
+            trace.extend(events.map(|event| TraceEvent { frame, event }));
+            if let Err(error) = result {
+                return Ok(Trace {
+                    events: trace,
+                    failure: Some(Failure {
+                        code: error.code(),
+                        message: format!("frame {frame}: {error}"),
+                    }),
+                });
+            }
+        }
+        Ok(Trace {
+            events: trace,
+            failure: None,
+        })
+    }
+
+    fn step<B: WorldBackend + SimulationRunner, S: ScriptRuntime>(
+        &self,
+        backend: &mut B,
+        scripts: &mut S,
+        number: u32,
+        held: &BTreeSet<&str>,
+        events: &mut Vec<Event>,
+    ) -> Result<(), EngineError> {
+        scripts.update(Frame {
+            number,
+            world: World::new(backend, self.schema),
+            held,
+            events,
+        })?;
+        let contacts = backend.step(held)?;
+        events.extend_from_slice(&contacts);
+        scripts.react(
+            Frame {
+                number,
+                world: World::new(backend, self.schema),
+                held,
+                events,
+            },
+            &contacts,
+        )?;
+        Ok(())
+    }
+
+    /// Returns the traces in the order of the variants. A script with a mistake cannot start any of
+    /// them, and it is enough to say so once.
+    pub fn play_all<B, S>(
+        &self,
+        playtest: &Playtest,
+        threads: usize,
+    ) -> Result<Vec<Trace>, EngineError>
+    where
+        B: WorldBackend + SimulationRunner + Default,
+        S: ScriptRuntime + Default,
+    {
+        let next = AtomicUsize::new(0);
+        // Backends and script runtimes cannot move between threads, so each thread makes its own. They
+        // serve one variant after another, because `begin` leaves nothing of the previous run.
+        let work = || {
+            let (mut backend, mut scripts) = (B::default(), S::default());
+            let mut traces = Vec::new();
+            loop {
+                let index = next.fetch_add(1, Ordering::Relaxed);
+                let Some(variant) = playtest.variants.get(index) else {
+                    return traces;
+                };
+                let inputs: Vec<_> = playtest.inputs.iter().chain(&variant.inputs).collect();
+                let trace = self.play(&mut backend, &mut scripts, variant.seed, &inputs);
+                traces.push((index, trace));
+            }
+        };
+        let mut traces: Vec<_> = thread::scope(|scope| {
+            let workers: Vec<_> = (0..threads.clamp(1, playtest.variants.len()))
+                .map(|_| scope.spawn(work))
+                .collect();
+            let finished = workers.into_iter().map(|worker| worker.join());
+            finished
+                .flat_map(|it| it.unwrap_or_else(|payload| panic::resume_unwind(payload)))
+                .collect()
+        });
+        traces.sort_unstable_by_key(|(index, _)| *index);
+        let mut problems = traces
+            .iter()
+            .map(|(_, trace)| trace.as_ref().err().map(ToString::to_string));
+        let first = problems.next().flatten();
+        if first.is_some()
+            && problems.all(|it| it == first)
+            && let Some((_, Err(error))) = traces.pop()
+        {
+            return Err(error);
+        }
+        let traces = traces.into_iter().map(|(_, trace)| {
+            trace.unwrap_or_else(|error| Trace {
+                events: Vec::new(),
+                failure: Some(Failure {
+                    code: error.code(),
+                    message: error.to_string(),
+                }),
+            })
+        });
+        Ok(traces.collect())
+    }
+}
+
+pub(crate) fn check_inputs(inputs: &[InputSpan], frames: u32) -> Result<(), EngineError> {
+    let is_valid = |span: &&InputSpan| span.from < span.until && span.until <= frames;
+    match inputs.iter().find(|span| !is_valid(span)) {
+        Some(span) => Err(EngineError::InvalidInput {
+            span: span.clone(),
+            frames,
+        }),
+        None => Ok(()),
+    }
+}

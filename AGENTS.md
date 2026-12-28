@@ -71,6 +71,9 @@ A claim about speed needs `cargo bench --bench speed` before and after. See `CON
 - avian3d wakes a sleeping body when that body is edited, not when the ground below it is. Edits of a
   live body go through `components::Live`, which wakes the neighbors.
 - `World::set` has two paths, `write` and the faster `write_field`. A rule added to one belongs in both.
+- `corvus` uses mimalloc, because the threads of a `playtest` queue up in the allocator of Windows. Its C
+  code does not build from Git Bash if the variable `CL` holds a flag like `/utf-8`, which Git Bash turns
+  into a path. `export MSYS2_ENV_CONV_EXCL=CL` prevents that.
 - Luau must stay repeatable: no clock, no addresses in output, and work counted instead of timed.
 - Nothing may reach stdout except responses. Luau's own `print` writes there, so `api.rs` hides it.
 - Making a function in `Lua::scope` takes over half a microsecond, and it dies with the scope. So the

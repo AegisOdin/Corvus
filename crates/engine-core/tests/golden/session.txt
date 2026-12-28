@@ -108,6 +108,13 @@ snapshot	2
 > {"cmd":"rollback","snapshot":1}
 ~	1	Transform.pos=0,0,0
 
+> {"cmd":"playtest","frames":120,"inputs":[["MoveRight",0,120]],"watch":["Collision","Reached"],"variants":[{},{"inputs":[["Jump",45,46]]},{"seed":7,"inputs":[["Jump",5,6]]}]}
+0	55:Collision(1,2)
+1	99:Reached(Goal)
+2	55:Collision(1,2)
+
+> {"cmd":"diff","since":1}
+
 > {"cmd":"simulate","frames":120,"inputs":[["MoveRight",0,120],["Jump",45,46]],"watch":["Reached"]}
 99	Reached(Goal)
 
@@ -182,8 +189,17 @@ snapshot	3
 > {"cmd":"simulate","frames":10,"inputs":[["Jump",5,5]],"watch":[]}
 !	invalid_input	input Jump [5,5) is empty or outside the 10 frame run
 
+> {"cmd":"playtest","frames":120,"watch":[],"variants":[]}
+!	invalid_input	playtest needs at least one variant
+
+> {"cmd":"playtest","frames":10,"inputs":[["Jump",5,5]],"watch":[],"variants":[{}]}
+!	invalid_input	input Jump [5,5) is empty or outside the 10 frame run
+
+> {"cmd":"playtest","frames":10,"watch":[],"variants":[{},{"inputs":[["Jump",10,11]]}]}
+!	invalid_input	variant 1: input Jump [10,11) is empty or outside the 10 frame run
+
 > {"cmd":"qery"}
-!	bad_command	unknown variant `qery`, expected one of `schema`, `query`, `raycast`, `define`, `spawn`, `set`, `despawn`, `diff`, `snapshot`, `commit`, `rollback`, `scripts`, `save`, `load`, `simulate`, `capture`
+!	bad_command	unknown variant `qery`, expected one of `schema`, `query`, `raycast`, `define`, `spawn`, `set`, `despawn`, `diff`, `snapshot`, `commit`, `rollback`, `scripts`, `save`, `load`, `simulate`, `playtest`, `capture`
 
 > {"cmd":"spawn"}
 +	4

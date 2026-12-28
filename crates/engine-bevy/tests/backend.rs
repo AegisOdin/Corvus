@@ -5,26 +5,35 @@
 use std::{cell::RefCell, rc::Rc};
 
 use engine_bevy::BevyBackend;
-use engine_core::{Frame, ScriptError, ScriptRuntime, World};
+use engine_core::{Frame, ScriptError, ScriptRuntime, Source, World};
 use engine_protocol::{ComponentValue, EntityId, Event, FieldPath};
 
 type EditWorld = fn(&mut World);
 type Engine<S = ()> = engine_core::Engine<BevyBackend, S>;
 
-/// Edits the world before every step of a run, as a script would.
-struct Edit<F>(F);
+/// Edits the world before every step of a run, as a script would. The ones that `playtest` makes do
+/// nothing.
+struct Edit<F>(Option<F>);
+
+impl<F> Default for Edit<F> {
+    fn default() -> Self {
+        Self(None)
+    }
+}
 
 impl<F: FnMut(u32, World)> ScriptRuntime for Edit<F> {
-    fn load(&mut self, _paths: &[String]) -> Result<(), ScriptError> {
-        Ok(())
+    fn read(&self, _paths: &[String]) -> Result<Vec<Source>, ScriptError> {
+        Ok(Vec::new())
     }
 
-    fn begin(&mut self, _seed: u64) -> Result<(), ScriptError> {
+    fn begin(&mut self, _scripts: &[Source], _seed: u64) -> Result<(), ScriptError> {
         Ok(())
     }
 
     fn update(&mut self, frame: Frame) -> Result<(), ScriptError> {
-        (self.0)(frame.number, frame.world);
+        if let Some(edit) = &mut self.0 {
+            edit(frame.number, frame.world);
+        }
         Ok(())
     }
 
@@ -49,7 +58,7 @@ fn vec3(x: f32, y: f32, z: f32) -> ComponentValue {
 }
 
 /// Runs commands that must succeed and returns the last response without its terminator.
-fn run<S: ScriptRuntime>(engine: &mut Engine<S>, commands: &[&str]) -> String {
+fn run<S: ScriptRuntime + Default>(engine: &mut Engine<S>, commands: &[&str]) -> String {
     let mut last = String::new();
     for command in commands {
         last = engine.respond(command).to_string();
@@ -73,12 +82,12 @@ fn events(trace: &str) -> Vec<&str> {
 }
 
 /// The exact world. `Debug` prints floats with every significant digit and the sign of zero.
-fn bits<S: ScriptRuntime>(engine: &Engine<S>) -> String {
+fn bits<S: ScriptRuntime + Default>(engine: &Engine<S>) -> String {
     format!("{:?}", engine.state())
 }
 
 /// One selected number of one entity, unrounded.
-fn number<S: ScriptRuntime>(
+fn number<S: ScriptRuntime + Default>(
     engine: &Engine<S>,
     id: u64,
     component: &str,
@@ -514,11 +523,11 @@ fn editing_a_run_wakes_whatever_it_affects() {
         }),
     ];
     for (name, floor, edit) in edits {
-        let script = Edit(move |frame, mut world: World| {
+        let script = Edit(Some(move |frame, mut world: World| {
             if frame == 300 {
                 edit(&mut world);
             }
-        });
+        }));
         let mut engine = Engine::new(BevyBackend::default(), script);
         run(
             &mut engine,
@@ -542,7 +551,7 @@ fn editing_a_run_wakes_whatever_it_affects() {
 
 #[test]
 fn editing_a_run_keeps_the_contacts_it_does_not_change() {
-    let script = Edit(|frame: u32, mut world: World| {
+    let script = Edit(Some(|frame: u32, mut world: World| {
         write(
             &mut world,
             2,
@@ -551,7 +560,7 @@ fn editing_a_run_keeps_the_contacts_it_does_not_change() {
         );
         write(&mut world, 2, "RigidBody.vel", vec3(1.0, 0.0, 0.0));
         write(&mut world, 2, "Transform.rot", vec3(0.0, frame as f32, 0.0));
-    });
+    }));
     let mut engine = Engine::new(BevyBackend::default(), script);
     let trace = run(
         &mut engine,
@@ -577,7 +586,7 @@ fn scramble(whole_entities: bool) -> Vec<String> {
     let log = Rc::new(RefCell::new(Vec::new()));
     let lines = log.clone();
     let mut seed = 7u32;
-    let script = Edit(move |frame, mut world: World| {
+    let script = Edit(Some(move |frame, mut world: World| {
         let mut lines = lines.borrow_mut();
         let mut roll = |sides: usize| {
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
@@ -627,7 +636,7 @@ fn scramble(whole_entities: bool) -> Vec<String> {
         }
         let everything = (1..24).map(|id| world.read(EntityId(id)).unwrap());
         lines.push(format!("{frame}: {:?}", everything.collect::<Vec<_>>()));
-    });
+    }));
     let mut engine = Engine::new(BevyBackend::default(), script);
     let mut level = messy_level();
     level.push(
@@ -664,7 +673,7 @@ fn models_do_not_change_a_run() {
     std::fs::write(&path, nothing).unwrap();
     let play = |has_models: bool| {
         let model = ComponentValue::Text(path.clone());
-        let script = Edit(move |frame, mut world: World| {
+        let script = Edit(Some(move |frame, mut world: World| {
             let id = u64::from(frame % 23) + 1;
             if has_models && frame < 100 {
                 write(&mut world, id, "Model.path", model.clone());
@@ -672,7 +681,7 @@ fn models_do_not_change_a_run() {
                 let model = ["Model".to_owned()];
                 world.set(EntityId(id), &[], &model, &[].into()).unwrap();
             }
-        });
+        }));
         let mut engine = Engine::new(BevyBackend::default(), script);
         let level = messy_level();
         run(

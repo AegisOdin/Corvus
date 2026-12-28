@@ -6,7 +6,7 @@ mod convert;
 use std::{cell::Cell, fs, io, rc::Rc};
 
 use api::Gate;
-use engine_core::{Frame, ScriptError, ScriptRuntime};
+use engine_core::{Frame, ScriptError, ScriptRuntime, Source};
 use engine_protocol::Event;
 use mlua::{
     Error, Function, IntoLuaMulti, Lua, LuaOptions, StdLib, Table, VmState, chunk::ChunkMode,
@@ -38,7 +38,6 @@ const BUDGET: u32 = 10_000_000;
 /// Runs each file in its own environment. Scripts share data through components.
 #[derive(Default)]
 pub struct LuauRuntime {
-    paths: Vec<String>,
     /// Absent until the first run, and in games without scripts.
     run: Option<Run>,
 }
@@ -73,15 +72,22 @@ impl Budget {
 }
 
 impl ScriptRuntime for LuauRuntime {
-    fn load(&mut self, paths: &[String]) -> Result<(), ScriptError> {
-        // A rehearsal that reports broken scripts now instead of on the next run.
-        Run::start(paths, 0)?;
-        self.paths = paths.to_vec();
-        Ok(())
+    fn read(&self, paths: &[String]) -> Result<Vec<Source>, ScriptError> {
+        let sources = paths.iter().map(|path| {
+            let text = fs::read_to_string(path).map_err(|error| {
+                ScriptError(match error.kind() {
+                    io::ErrorKind::NotFound => format!("{path}: file not found"),
+                    _ => format!("{path}: {error}"),
+                })
+            })?;
+            let path = path.clone();
+            Ok(Source { path, text })
+        });
+        sources.collect()
     }
 
-    fn begin(&mut self, seed: u64) -> Result<(), ScriptError> {
-        self.run = Run::start(&self.paths, seed)?;
+    fn begin(&mut self, scripts: &[Source], seed: u64) -> Result<(), ScriptError> {
+        self.run = Run::start(scripts, seed)?;
         Ok(())
     }
 
@@ -110,21 +116,15 @@ impl ScriptRuntime for LuauRuntime {
 }
 
 impl Run {
-    fn start(paths: &[String], seed: u64) -> Result<Option<Self>, ScriptError> {
-        if paths.is_empty() {
+    fn start(sources: &[Source], seed: u64) -> Result<Option<Self>, ScriptError> {
+        if sources.is_empty() {
             return Ok(None);
         }
         let mut run = Self::new(seed).map_err(|error| ScriptError(convert::message(&error)))?;
-        for path in paths {
-            let source = fs::read_to_string(path).map_err(|error| {
-                ScriptError(match error.kind() {
-                    io::ErrorKind::NotFound => format!("{path}: file not found"),
-                    _ => format!("{path}: {error}"),
-                })
-            })?;
+        for Source { path, text } in sources {
             run.budget.refill();
             let script = run
-                .execute(path, &source)
+                .execute(path, text)
                 .map_err(|error| located(path, &error))?;
             run.scripts.push(script);
         }

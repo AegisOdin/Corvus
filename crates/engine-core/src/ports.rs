@@ -78,9 +78,9 @@ pub trait WorldBackend: AssetStore {
 pub struct Breakdown(pub EntityId);
 
 pub trait SimulationRunner {
-    /// Discards everything `capture` does not report, such as contact caches. The run that follows
-    /// may depend only on the captured state and the inputs.
-    fn begin(&mut self) -> Result<(), RejectedEntity>;
+    /// Puts the world in the state `world` and discards everything `capture` does not report, such as
+    /// contact caches. The run that follows may depend only on that state and the inputs.
+    fn begin(&mut self, world: &WorldState) -> Result<(), RejectedEntity>;
 
     /// Advances 1/60 s with the given actions held, and returns the events in a repeatable order.
     /// Fails if a number overflowed. The world is then only good for looking at and restoring.
@@ -113,6 +113,12 @@ pub trait Renderer {
 #[error("{0}")]
 pub struct ScriptError(pub String);
 
+/// The content of a script file when somebody read it.
+pub struct Source {
+    pub path: String,
+    pub text: String,
+}
+
 /// What scripts can see and do during one frame.
 pub struct Frame<'a> {
     /// Starts at 0 in every run.
@@ -124,12 +130,12 @@ pub struct Frame<'a> {
 }
 
 pub trait ScriptRuntime {
-    /// Replaces the active scripts with the files at `paths`. On error the previous ones stay.
-    fn load(&mut self, paths: &[String]) -> Result<(), ScriptError>;
+    /// Reads the files at `paths`. Apart from [`begin`](Self::begin), so that many runs can share what
+    /// was read once.
+    fn read(&self, paths: &[String]) -> Result<Vec<Source>, ScriptError>;
 
-    /// Starts every script afresh from the current content of its file. Edits take effect, and
-    /// nothing that a script remembered survives.
-    fn begin(&mut self, seed: u64) -> Result<(), ScriptError>;
+    /// Starts afresh with these scripts and no others. Nothing that a script remembered survives.
+    fn begin(&mut self, scripts: &[Source], seed: u64) -> Result<(), ScriptError>;
 
     /// Runs before the physics step.
     fn update(&mut self, frame: Frame) -> Result<(), ScriptError>;
@@ -140,15 +146,15 @@ pub trait ScriptRuntime {
 
 /// An engine without scripts.
 impl ScriptRuntime for () {
-    fn load(&mut self, paths: &[String]) -> Result<(), ScriptError> {
+    fn read(&self, paths: &[String]) -> Result<Vec<Source>, ScriptError> {
         if paths.is_empty() {
-            Ok(())
+            Ok(Vec::new())
         } else {
             Err(ScriptError("this engine cannot run scripts".to_owned()))
         }
     }
 
-    fn begin(&mut self, _seed: u64) -> Result<(), ScriptError> {
+    fn begin(&mut self, _scripts: &[Source], _seed: u64) -> Result<(), ScriptError> {
         Ok(())
     }
 

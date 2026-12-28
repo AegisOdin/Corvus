@@ -11,9 +11,10 @@ mod response;
 mod value;
 
 pub use command::{
-    Aabb, Capture, Command, InputSpan, Near, ParseError, Query, Ray, Simulation, Spawn,
+    Aabb, Capture, Command, InputSpan, Near, ParseError, Playtest, Query, Ray, Simulation, Spawn,
+    Variant,
 };
-pub use response::{Change, Event, Failure, Hit, Response, Row, TraceEvent};
+pub use response::{Change, Event, Failure, Hit, Response, Row, Trace, TraceEvent};
 pub use value::{
     ComponentValue, Components, EntityId, FieldPath, InvalidFieldPath, SnapshotId, Vec3,
 };

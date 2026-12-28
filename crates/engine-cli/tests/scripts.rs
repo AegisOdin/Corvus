@@ -6,6 +6,7 @@ use std::{fs, path::PathBuf, time::Instant};
 
 use engine_bevy::BevyBackend;
 use engine_core::ScriptRuntime;
+use engine_protocol::Command;
 use engine_scripting::LuauRuntime;
 
 type Engine = engine_core::Engine<BevyBackend, LuauRuntime>;
@@ -110,10 +111,10 @@ fn a_reload_takes_less_than_ten_milliseconds() {
         include_str!("../../../examples/platformer.luau"),
     );
     let mut scripts = LuauRuntime::default();
-    scripts.load(&[file.path()]).unwrap();
     let fastest = (0..10).map(|_| {
         let start = Instant::now();
-        scripts.begin(0).unwrap();
+        let sources = scripts.read(&[file.path()]).unwrap();
+        scripts.begin(&sources, 0).unwrap();
         start.elapsed().as_millis()
     });
     // The fastest of several, because a busy machine can delay any single one.
@@ -502,4 +503,157 @@ fn a_scripted_run_repeats_bit_for_bit_and_depends_on_the_seed() {
     assert_ne!(play(&mut scene(&file), 8), first);
     // Seeds that only differ above the 32 bits that Luau takes.
     assert_ne!(play(&mut scene(&file), 7 + (1 << 32)), first);
+}
+
+/// Plays `runs`, which are `simulate` commands, from the same world. Returns their traces as the lines
+/// that `playtest` answers with.
+fn one_by_one(engine: &mut Engine, runs: impl IntoIterator<Item = String>) -> String {
+    run(engine, &[r#"{"cmd":"snapshot"}"#]);
+    let mut lines = String::new();
+    for (index, simulate) in runs.into_iter().enumerate() {
+        let trace = run(engine, &[&simulate]);
+        run(engine, &[r#"{"cmd":"rollback","snapshot":1}"#]);
+        lines += &index.to_string();
+        for line in trace.lines() {
+            let (frame, event) = line.split_once('\t').unwrap();
+            lines += &match event.strip_prefix("print\t") {
+                _ if frame == "!" => format!("\t{line}"),
+                Some(text) => format!("\t{frame}:print({text})"),
+                None => format!("\t{frame}:{event}"),
+            };
+        }
+        lines += "\n";
+    }
+    lines
+}
+
+#[test]
+fn a_batch_gives_the_traces_of_the_same_runs_one_by_one() {
+    let file = File::new(
+        "batch.luau",
+        r#"
+        function update(dt, frame)
+            if frame % 20 == 0 then
+                world.spawn({
+                    Collider = {},
+                    RigidBody = { spin = vector.create(math.random(), math.random(), 0) },
+                    Transform = { pos = vector.create(math.random(-2, 2), 3, math.random()) },
+                })
+            end
+            if held("Fire") then world.set(2, "Enemy.hp", world.get(2, "Enemy.hp") - 1) end
+            if world.get(2, "Enemy.hp") < 0 then error("no hp left") end
+        end
+
+        function on_collision(a, b) print("hit", a, b, world.get(b, "Transform.pos")) end
+        "#,
+    );
+    let mut engine = scene(&file);
+    let watch = r#""watch":["Collision"]"#;
+    // The fifth hit is one too many, so some of these runs fail.
+    let variants = (0..24).map(|i| {
+        let fire = format!(r#"["Fire",{i},{}]"#, i + 1 + i % 6);
+        (i % 5, fire)
+    });
+    let variants: Vec<_> = variants.collect();
+    let runs = variants.iter().map(|(seed, fire)| {
+        format!(
+            r#"{{"cmd":"simulate","frames":60,"seed":{seed},"inputs":[["Fire",50,51],{fire}],{watch}}}"#
+        )
+    });
+    let expected = one_by_one(&mut engine, runs);
+    assert!(expected.contains("print(hit") && expected.contains("\t!\tscript_error\tframe "));
+
+    let before = engine.state();
+    let variants = variants
+        .iter()
+        .map(|(seed, fire)| format!(r#"{{"seed":{seed},"inputs":[{fire}]}}"#));
+    let batch = format!(
+        r#"{{"cmd":"playtest","frames":60,"inputs":[["Fire",50,51]],{watch},"variants":[{}]}}"#,
+        variants.collect::<Vec<_>>().join(",")
+    );
+    assert_eq!(run(&mut engine, &[&batch]), expected.trim_end());
+    let Ok(Command::Playtest(batch)) = Command::parse(&batch) else {
+        panic!("not a playtest");
+    };
+    for threads in [1, 3, 40] {
+        let traces = engine.playtest(&batch, threads).unwrap().to_string();
+        assert_eq!(traces.trim_end(), expected.trim_end(), "{threads} threads");
+    }
+    assert_eq!(format!("{:?}", engine.state()), format!("{before:?}"));
+}
+
+#[test]
+fn a_batch_that_watches_nothing_still_reports_prints_and_failures() {
+    let file = File::new(
+        "chatty.luau",
+        r#"
+        function update(dt, frame)
+            signal("Unwatched")
+            print(held("Jump"), math.random())
+            if held("Fail") then error("broken") end
+        end
+        "#,
+    );
+    let mut engine = scene(&file);
+    let variants = [
+        r#""seed":1"#,
+        r#""seed":2,"inputs":[["Fail",1,2]]"#,
+        r#""seed":3,"inputs":[["Jump",0,2]]"#,
+    ];
+    let runs = variants.map(|it| format!(r#"{{"cmd":"simulate","frames":3,"watch":[],{it}}}"#));
+    let expected = one_by_one(&mut engine, runs);
+    let prints: Vec<_> = expected
+        .lines()
+        .map(|it| it.matches("print(").count())
+        .collect();
+    assert_eq!(prints, [3, 2, 3]);
+    assert!(expected.contains("\t!\tscript_error\tframe 1: ") && !expected.contains("Unwatched"));
+
+    let variants = variants.map(|it| format!("{{{it}}}")).join(",");
+    let batch = format!(r#"{{"cmd":"playtest","frames":3,"watch":[],"variants":[{variants}]}}"#);
+    assert_eq!(run(&mut engine, &[&batch]), expected.trim_end());
+}
+
+#[test]
+fn a_script_that_does_not_load_fails_the_batch_once() {
+    let file = File::new("late.luau", "");
+    let mut engine = scene(&file);
+    file.write("function update(");
+    let batch = r#"{"cmd":"playtest","frames":9,"watch":[],"variants":[{},{},{}]}"#;
+    let answer = run(&mut engine, &[batch]);
+    assert!(answer.starts_with("!\tscript_error\t") && answer.lines().count() == 1);
+}
+
+#[test]
+fn a_script_that_fails_to_start_with_some_seeds_ends_only_their_runs() {
+    let file = File::new("chance.luau", "");
+    let mut engine = scene(&file);
+    file.write(
+        "local lucky = math.random() < 0.5\n\
+         assert(lucky, 'unlucky')\n\
+         function update(dt, frame) if frame == 0 then signal('Lucky') end end",
+    );
+    let simulate =
+        |seed| format!(r#"{{"cmd":"simulate","frames":1,"seed":{seed},"watch":["Lucky"]}}"#);
+    let single: Vec<_> = (0..20)
+        .map(|seed| engine.respond(&simulate(seed)).to_string())
+        .collect();
+    // The world is the same for both, because these runs change nothing in it.
+    let variants: Vec<_> = (0..20)
+        .map(|seed| format!(r#"{{"seed":{seed}}}"#))
+        .collect();
+    let batch = format!(
+        r#"{{"cmd":"playtest","frames":1,"watch":["Lucky"],"variants":[{}]}}"#,
+        variants.join(",")
+    );
+    let answer = run(&mut engine, &[&batch]);
+    assert_eq!(answer.lines().count(), 20);
+    for (seed, (line, single)) in answer.lines().zip(&single).enumerate() {
+        let expected = match single.trim_end().strip_prefix("!\t") {
+            Some(problem) => format!("{seed}\t!\t{problem}"),
+            None => format!("{seed}\t0:Lucky()"),
+        };
+        assert_eq!(line, expected);
+    }
+    assert!(answer.contains("Lucky()") && answer.contains("unlucky"));
 }

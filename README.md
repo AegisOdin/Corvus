@@ -55,7 +55,8 @@ response means success with nothing to report, and a line that starts with `!` i
 
 The example level has a floor (1), a player (2), a crate (3) and a goal (4), and a
 [script](examples/platformer.luau) that raises `Reached(Goal)`. The agent makes the crate taller, plays
-the level, sees that the player now hits the crate and never reaches the goal, and undoes the change:
+the level, sees that the player now hits the crate and never reaches the goal, and undoes the change. Then
+it compares no jump, an early one and a late one with a single command, and plays the fastest:
 
 ```text
 > {"cmd":"query","select":["Collider.size","Transform.pos"],"without":["Controller"]}
@@ -79,6 +80,11 @@ snapshot	1
 ~	2	Transform.pos=0,0.9,0
 ~	3	Collider.size=1,1,1	Transform.pos=6,0.5,0
 
+> {"cmd":"playtest","frames":180,"inputs":[["MoveRight",0,180]],"watch":["Reached"],"variants":[{},{"inputs":[["Jump",45,46]]},{"inputs":[["Jump",60,61]]}]}
+0
+1	135:Reached(Goal)
+2	142:Reached(Goal)
+
 > {"cmd":"simulate","frames":180,"inputs":[["MoveRight",0,180],["Jump",45,46]],"watch":["Collision","Reached"]}
 0	Collision(1,2)
 119	Collision(1,2)
@@ -88,6 +94,18 @@ snapshot	1
 A test replays this session against the real binary, so it always matches the code. The complete format
 is in the golden files of [`engine-protocol`](crates/engine-protocol/tests/golden) and
 [`engine-core`](crates/engine-core/tests/golden).
+
+## Many playtests at once
+
+`playtest` plays the level once per variant, on all the cores of the machine. Each variant has its own
+`seed` and `inputs`, both optional, and also holds the `inputs` that are given once for all of them. Every
+run starts from the current world, which stays as it is.
+
+The answer has one line per variant: its index, from 0, and then the watched events as `frame:Event`. Each
+line says exactly what `simulate` would report for that variant alone. That includes what scripts print,
+watched or not, so take a `print` out of a script before hundreds of runs repeat it. A run that fails ends
+its line with `!`, the code and the message, and the others go on. If no run can start, all for the same
+reason, such as a mistake in a script, the answer is that one error.
 
 ## Built-in components
 
@@ -113,8 +131,8 @@ a tag:
 ## Scripts
 
 `{"cmd":"scripts","paths":["rules.luau"]}` selects the Luau files that hold the rules of the game. Paths
-are relative to the directory where `corvus` runs. Every `simulate` reads them again, so an edit takes
-effect on the next run without a restart.
+are relative to the directory where `corvus` runs. Every `simulate` and `playtest` reads them again, so an
+edit takes effect on the next run without a restart.
 
 ```lua
 function update(dt, frame)            -- before each physics step; frame starts at 0 in every run

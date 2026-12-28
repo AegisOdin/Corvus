@@ -231,8 +231,8 @@ impl WorldBackend for BevyBackend {
 }
 
 impl SimulationRunner for BevyBackend {
-    fn begin(&mut self) -> Result<(), RejectedEntity> {
-        self.restore(&self.capture())
+    fn begin(&mut self, world: &WorldState) -> Result<(), RejectedEntity> {
+        self.restore(world)
     }
 
     fn step(&mut self, held: &BTreeSet<&str>) -> Result<Vec<Event>, Breakdown> {
