@@ -4,9 +4,9 @@ Corvus is an open source, local-first game engine that AI agents operate through
 protocol. Agents build, inspect, edit and playtest a game without a window or a GPU; people open the
 same game in a window and play it.
 
-> **Status: phase 4 of 5.** Agents can already build a level from primitives, script its rules in Luau
-> and playtest it with real physics over stdin and stdout, and people can play it in a window. MCP is
-> still missing. See the [roadmap](#roadmap).
+> **Status: early, but every phase of the first [roadmap](#roadmap) is in.** Agents build levels from
+> primitives and glTF models, script their rules in Luau, playtest them with real physics and look at
+> pictures of them, over stdio or MCP. People play the same levels in a window.
 
 ## Vision
 
@@ -94,6 +94,77 @@ snapshot	1
 A test replays this session against the real binary, so it always matches the code. The complete format
 is in the golden files of [`engine-protocol`](crates/engine-protocol/tests/golden) and
 [`engine-core`](crates/engine-core/tests/golden).
+
+## MCP clients
+
+`corvus mcp` serves the same commands to any client of the
+[Model Context Protocol](https://modelcontextprotocol.io) over stdio. Build it with
+`cargo build --release -p engine-cli` and register it in the client, usually with something like this:
+
+```json
+{
+  "mcpServers": {
+    "corvus": {
+      "command": "/path/to/corvus/target/release/corvus",
+      "args": ["mcp"],
+      "cwd": "/path/to/game"
+    }
+  }
+}
+```
+
+Relative paths, such as those of scripts and scenes, start at the directory where the server runs. Many
+clients let you set it with `cwd`. Others start servers in a directory of their own choice, and there it is
+safer to use absolute paths.
+
+The server has two tools. `help` shows a section of this README, such as [Commands](#commands) or
+[Scripts](#scripts). `run` takes a list of commands and answers each one with the same text as stdio, below a
+line with its index, from 0:
+
+```json
+{"commands":[{"cmd":"snapshot"},{"cmd":"despawn","id":9},{"cmd":"save","path":"level.scene"}]}
+```
+
+```text
+> 0
+snapshot	1
+
+> 1
+!	unknown_entity	entity 9 does not exist
+
+> 2 and later did not run
+```
+
+The first line that starts with `!` ends the call and sets `isError`. What ran before it stays done, so
+begin with a `snapshot` if you may want to go back. Over stdio the later commands would run, but there an
+agent can read each answer before it sends the next command.
+
+A server keeps a single level, until its process ends. Agents that share a server edit the same level, so
+give each one its own if they work on different things.
+
+## Commands
+
+| Command | Result |
+| --- | --- |
+| `{"cmd":"schema"}` | Every component, with the types of its fields |
+| `{"cmd":"query","select":["Transform.pos"],"with":["Player"],"without":["Dead"],"near":{"at":[0,1,0],"radius":5},"in_aabb":{"min":[-1,0,-1],"max":[1,2,1]}}` | A row for each entity that has the selected fields and passes the filters. All of them are optional |
+| `{"cmd":"raycast","from":[0,5,0],"dir":[0,-1,0],"max":10,"ignore":1}` | Id, distance and point of the nearest solid. `max` and `ignore` are optional |
+| `{"cmd":"define","component":"Enemy","fields":{"hp":3}}` | Adds a [component](#built-in-components) of the game, or changes one |
+| `{"cmd":"spawn","add":["Goal"],"fields":{"Transform.pos":[4,1,0]}}` | Creates an entity with the components in `add` and those of the `fields`, both optional |
+| `{"cmd":"set","id":2,"add":["Goal"],"remove":["Player"],"fields":{"Transform.pos":[4,1,0]}}` | Changes an entity. All but `id` is optional |
+| `{"cmd":"despawn","id":2}` | Removes an entity |
+| `{"cmd":"snapshot"}` | Remembers the entities and the defined components, and answers with the id of the snapshot |
+| `{"cmd":"diff","since":1}` | What changed since a snapshot |
+| `{"cmd":"rollback","snapshot":1}` | Goes back to a snapshot and forgets later ones |
+| `{"cmd":"commit","snapshot":1}` | Keeps the changes, and forgets the snapshot and later ones |
+| `{"cmd":"scripts","paths":["rules.luau"]}` | Selects the [scripts](#scripts) |
+| `{"cmd":"save","path":"level.scene"}`, `{"cmd":"load","path":"level.scene"}` | Writes or reads a [scene](#scenes) |
+| `{"cmd":"simulate","frames":180,"seed":7,"inputs":[["Jump",45,46]],"watch":["Collision","Reached"]}` | Plays 180 frames of 1/60 s, with `Jump` held from frame 45 until just before 46, and lists the events in `watch`. `seed` and `inputs` are optional |
+| `{"cmd":"playtest","frames":180,"inputs":[["MoveRight",0,180]],"watch":["Reached"],"variants":[{"seed":7,"inputs":[["Jump",45,46]]},{}]}` | Plays [many variants](#many-playtests-at-once) and changes nothing |
+| `{"cmd":"capture","path":"shot.png","from":[6,6,18],"at":[6,1,0],"ortho":12,"size":[640,360]}` | Draws a [picture](#pictures). `ortho` and `size` are optional |
+
+Changes show one entity per line: `+` for a new one, `~` for a changed one and `-` for one that is gone.
+`Collision`, `Trigger` and `Sound` are events of the engine, and scripts add their own.
 
 ## Many playtests at once
 
@@ -320,7 +391,7 @@ On Linux the window needs X11 or XWayland, and it is silent unless you install t
 | 2 | Protocol, core traits, golden tests | Done |
 | 3 | Headless deterministic simulation, physics, queries, diffs, transactions, stdio | Done |
 | 4 | Luau scripting with hot reload, custom components, end-to-end platformer test | Done |
-| 5 | PNG capture, glTF assets, audio, windowed mode, scene files, MCP server | Next |
+| 5 | PNG capture, glTF assets, audio, windowed mode, scene files, MCP server | Done |
 
 ## Contributing
 

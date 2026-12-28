@@ -45,8 +45,9 @@ frame loop live in `engine-core`, so a new backend inherits them. Scripts reach 
 
 ## Path of a command
 
-1. `engine-cli` reads a JSONL line and parses it into an `engine-protocol` command.
-2. `engine-core::Engine` checks it against the schema and the domain rules.
+1. `engine-cli` takes a command from a JSONL line, or from a call of the MCP tool `run`, and hands its
+   text to `engine-core::Engine`, which parses it into an `engine-protocol` command.
+2. `Engine` checks it against the schema and the domain rules.
 3. An adapter runs it and translates between neutral and native types.
 4. `engine-protocol` formats the result as TSV or a diff, and `engine-cli` writes it out.
 
@@ -76,6 +77,9 @@ frame loop live in `engine-core`, so a new backend inherits them. Scripts reach 
 - **Snapshots nest.** `rollback` keeps its snapshot and discards later ones. `commit` discards its
   snapshot and later ones. Snapshot ids are never reused. A snapshot holds the world and the defined
   components, but not the choice of scripts, because loading those can fail and a rollback must not.
+- **MCP is a transport, not a second API.** It passes on the same commands and the same text. A new
+  command needs its name in `mcp.rs` and an example in the README, whose sections are what `help` shows.
+  Tests notice when either is missing.
 - **Rendering is optional.** Queries, transactions and simulation work without a GPU. Nothing looks for
   one before the first `capture`.
 - **Rendering cannot reach the simulation.** `Renderer` gets a copy of the world. `engine-bevy` draws it

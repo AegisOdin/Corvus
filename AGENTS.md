@@ -81,6 +81,11 @@ A claim about speed needs `cargo bench --bench speed` before and after. See `CON
   into a path. `export MSYS2_ENV_CONV_EXCL=CL` prevents that.
 - Luau must stay repeatable: no clock, no addresses in output, and work counted instead of timed.
 - Nothing may reach stdout except responses. Luau's own `print` writes there, so `api.rs` hides it.
+- `serde_json::Value` keeps the last of two fields with the same name, and rejects or changes some numbers.
+  So `mcp.rs` hands over each command as the client wrote it, and `Command::parse` is the only one to
+  judge it.
+- The MCP tool `help` shows sections of `README.md`, which `mcp.rs` finds by their headings. Whoever
+  reads them there has no repository, so say in the text what a command or a function needs.
 - Making a function in `Lua::scope` takes over half a microsecond, and it dies with the scope. So the
   functions that scripts call last as long as the VM, and reach the frame through `Gate` in `api.rs`.
 - Golden files are the protocol's specification. When output changes, read the new output before you
