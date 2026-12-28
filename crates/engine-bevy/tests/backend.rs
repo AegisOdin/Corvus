@@ -267,6 +267,34 @@ fn slow_kinematic_bodies_keep_moving_and_carry_their_load() {
     assert!((yaw - 1.4_f32.to_degrees()).abs() < 0.01, "{yaw}");
 }
 
+#[test]
+fn a_fast_kinematic_wall_pushes_small_resting_crates() {
+    let mut level = engine(&[
+        r#"{"cmd":"spawn","fields":{"Collider.size":[200,1,60],"Transform.pos":[0,-0.5,0]}}"#,
+        r#"{"cmd":"spawn","fields":{"RigidBody.kind":"kinematic","RigidBody.vel":[20,0,0],"Collider.size":[1,4,60],"Transform.pos":[-10,2.01,0]}}"#,
+    ]);
+    for i in 0..20 {
+        let x = 0.37 * f64::from(i);
+        let z = 2.9 * f64::from(i) - 28.0;
+        run(
+            &mut level,
+            &[&format!(
+                r#"{{"cmd":"spawn","add":["RigidBody"],"fields":{{"Collider.size":[0.25,0.25,0.25],"Transform.pos":[{x},0.125,{z}]}}}}"#
+            )],
+        );
+    }
+    run(
+        &mut level,
+        &[r#"{"cmd":"simulate","frames":72,"watch":[]}"#],
+    );
+    let wall = number(&level, 2, "Transform", "pos", 0);
+    assert!((wall - 14.0).abs() < 0.01, "wall reached {wall}");
+    for id in 3..23 {
+        let x = number(&level, id, "Transform", "pos", 0);
+        assert!(x > wall, "crate {id} at {x} behind wall at {wall}");
+    }
+}
+
 /// Fails without continuous collision detection, and with fewer than three substeps.
 #[test]
 fn fast_bodies_do_not_pass_through_a_thin_floor() {
