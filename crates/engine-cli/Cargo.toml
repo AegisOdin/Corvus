@@ -8,6 +8,12 @@ license.workspace = true
 name = "corvus"
 path = "src/main.rs"
 
+[[bench]]
+name = "speed"
+harness = false
+# `cargo test` then runs a few frames of every level, so that CI notices when one breaks.
+test = true
+
 [dependencies]
 engine-bevy.workspace = true
 engine-core.workspace = true

@@ -13,6 +13,8 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
+A claim about speed needs `cargo bench --bench speed` before and after. See `CONTRIBUTING.md`.
+
 ## Architecture rules
 
 - Only `engine-bevy` depends on `bevy*`, `avian3d` or `wgpu`.

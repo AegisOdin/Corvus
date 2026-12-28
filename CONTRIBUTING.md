@@ -14,6 +14,17 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
+## Speed
+
+```sh
+cargo bench --bench speed
+```
+
+This prints the µs per frame and the multiple of real time for five fixed levels. Add `-- crates` to run
+only the levels whose name contains `crates`. The numbers depend on the machine and on what else it is
+doing, so compare two builds on the same idle machine, alternate between them, and quote the range along
+with the median. CI only checks that the levels still run.
+
 ## Pull requests
 
 - **Keep them small.** One pull request delivers one working behavior from end to end, with the test
