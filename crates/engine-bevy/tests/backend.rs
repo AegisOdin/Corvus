@@ -208,6 +208,74 @@ fn contacts_are_reported_once_and_sensors_let_bodies_through() {
     assert!((number(&engine, 3, "Transform", "pos", 1) - 0.5).abs() < 0.02);
 }
 
+/// Four substeps let some of the pairs fall over, two let the tower fall.
+#[test]
+fn stacks_stay_up() {
+    // Each stack stands 10 m from the next, as crate sizes from the bottom up.
+    let mut stacks = vec![vec![0.5, 3.0]; 12];
+    stacks.push(vec![1.0; 20]);
+    let mut level = vec![GROUND.replace("[40,1,40]", "[400,1,40]")];
+    let mut heights = Vec::new();
+    for (i, stack) in (0u8..).zip(&stacks) {
+        let mut top = 0.0;
+        for (j, size) in (0u8..).zip(stack) {
+            // Crates never sit exactly on top of each other.
+            let shift = size * 0.02 * f32::from((i * 5 + j * 7) % 11) / 10.0;
+            let (x, y) = (f32::from(i) * 10.0 - 60.0 + shift, top + size / 2.0);
+            level.push(format!(
+                r#"{{"cmd":"spawn","fields":{{"RigidBody.kind":"dynamic","Collider.size":[{size},{size},{size}],"Transform.pos":[{x},{y},{shift}]}}}}"#
+            ));
+            heights.push(y);
+            top += size;
+        }
+    }
+    level.push(r#"{"cmd":"simulate","frames":1200,"watch":[]}"#.to_owned());
+    let engine = engine(&level.iter().map(String::as_str).collect::<Vec<_>>());
+    for (id, height) in (2..).zip(heights) {
+        let sunk = height - number(&engine, id, "Transform", "pos", 1);
+        assert!(sunk.abs() < 0.2, "crate {id} is {sunk} m below its place");
+    }
+}
+
+/// Fails without continuous collision detection, and with fewer than three substeps.
+#[test]
+fn fast_bodies_do_not_pass_through_a_thin_floor() {
+    let bodies = [
+        ("sphere", "[0.2,0.2,0.2]"),
+        ("cuboid", "[0.3,0.3,0.3]"),
+        ("capsule", "[0.2,0.6,0.2]"),
+        ("cuboid", "[1,0.05,1]"),
+    ];
+    let floor = r#"{"cmd":"spawn","fields":{"Collider.size":[400,0.01,400]}}"#;
+    for (shape, size) in bodies {
+        let mut level = vec![floor.to_owned()];
+        for (i, speed) in (0u8..).zip([10, 50, 200, 1000]) {
+            for (j, sideways) in (0u8..).zip([0, speed, speed * 4]) {
+                for k in 0u8..4 {
+                    let (x, z) = (
+                        f32::from(i) * 20.0 - 40.0,
+                        f32::from(j * 4 + k) * 5.0 - 30.0,
+                    );
+                    let y = 2.0 + f32::from(k) * 0.3;
+                    level.push(format!(
+                        r#"{{"cmd":"spawn","fields":{{"RigidBody.kind":"dynamic","RigidBody.vel":[{sideways},-{speed},0],"Collider.shape":"{shape}","Collider.size":{size},"Transform.pos":[{x},{y},{z}]}}}}"#
+                    ));
+                }
+            }
+        }
+        level.push(r#"{"cmd":"simulate","frames":40,"watch":[]}"#.to_owned());
+        let engine = engine(&level.iter().map(String::as_str).collect::<Vec<_>>());
+        for id in 2..50 {
+            let [x, y, z] = [0, 1, 2].map(|it| number(&engine, id, "Transform", "pos", it));
+            let over_the_floor = x.abs().max(z.abs()) < 200.0;
+            assert!(
+                y > 0.0 || !over_the_floor,
+                "{shape} {id} fell through to {x} {y} {z}"
+            );
+        }
+    }
+}
+
 #[test]
 fn colliders_without_a_body_are_static_obstacles() {
     let mut engine = engine(&[

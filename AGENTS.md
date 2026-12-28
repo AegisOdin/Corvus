@@ -49,6 +49,12 @@ A claim about speed needs `cargo bench --bench speed` before and after. See `CON
   that into a `physics_error`. Dependencies run without debug assertions, which would panic first.
 - `restore` gets worlds from scene files, which nobody checked against the backend. It must reject sizes
   out of bounds, because they make avian3d panic, yet accept a body that fell out of bounds in a run.
+- `simulation::app` leaves out avian3d plugins, and their components do nothing without an error. A
+  `ConstantForce` or a joint needs its plugin back.
+- Keep avian3d's six substeps. Four take a quarter off the time of a pile, but big crates on small
+  ones fall over, and so do most tall brick walls, which even six do not always hold. A shorter
+  `TimeToSleep` or a higher `SleepThreshold` freezes more bodies that should still tip, slide or
+  ride a slow platform, and saves only a few percent.
 - avian3d wakes a sleeping body when that body is edited, not when the ground below it is. Edits of a
   live body go through `components::update`, which wakes the neighbors.
 - Luau must stay repeatable: no clock, no addresses in output, and work counted instead of timed.

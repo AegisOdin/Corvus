@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use avian3d::{
     collision::collider::contact_query,
-    dynamics::joints::JointPlugin,
+    dynamics::{joints::JointPlugin, rigid_body::forces::ForcePlugin},
     interpolation::PhysicsInterpolationPlugin,
     prelude::{
         AngularVelocity, Collider, CollisionStart, LinearVelocity, PhysicsPlugins, RigidBody,
@@ -39,9 +39,11 @@ struct Held(BTreeSet<String>);
 struct Broken(Option<EntityId>);
 
 pub(crate) fn app() -> App {
-    // There are no joints, nothing is drawn between two steps, and `raycast` walks the colliders itself.
+    // There are no joints and no forces but gravity, nothing is drawn between two steps, and `raycast`
+    // walks the colliders itself.
     let physics = PhysicsPlugins::default()
         .build()
+        .disable::<ForcePlugin>()
         .disable::<JointPlugin>()
         .disable::<PhysicsInterpolationPlugin>()
         .disable::<SpatialQueryPlugin>();
