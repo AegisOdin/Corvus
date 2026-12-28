@@ -191,6 +191,9 @@ reason, such as a mistake in a script, the answer is that one error.
 A collider without a `RigidBody` is a static obstacle. A sensor lets bodies through and reports
 `Trigger(sensor,body)`.
 
+A solid kinematic body that travels more than a quarter of its smallest dimension in one frame
+predicts contacts to push small bodies out of its way. This can report a collision a frame early.
+
 Games add their own with `define`. Fields are typed by their defaults, and a component without fields is
 a tag:
 

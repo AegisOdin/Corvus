@@ -6,21 +6,22 @@ use avian3d::{
     interpolation::PhysicsInterpolationPlugin,
     prelude::{
         AngularVelocity, Collider, CollisionStart, LinearVelocity, PhysicsPlugins, RigidBody,
-        Sensor, SpatialQueryPlugin,
+        Sensor, SpatialQueryPlugin, SpeculativeCcd,
     },
 };
 use bevy::{
     app::FixedMain,
     ecs::message::message_update_system,
     prelude::{
-        App, Entity, Fixed, FixedFirst, FixedLast, FixedUpdate, Messages, MinimalPlugins,
-        PluginGroup, Query, Res, ResMut, Resource, Time, Transform, Vec3, Without, World,
+        App, Changed, Commands, Entity, Fixed, FixedFirst, FixedLast, FixedUpdate, Has,
+        IntoScheduleConfigs, Messages, MinimalPlugins, PluginGroup, Query, Res, ResMut, Resource,
+        Time, Transform, Vec3, Without, World,
     },
 };
 use engine_core::Breakdown;
 use engine_protocol::{EntityId, Event};
 
-use crate::components::{Controller, Id};
+use crate::components::{Controller, Id, Shape};
 
 const STEPS_PER_SECOND: f64 = 60.0;
 
@@ -53,7 +54,7 @@ pub(crate) fn app() -> App {
         .init_resource::<Held>()
         .init_resource::<Broken>()
         .add_systems(FixedFirst, message_update_system)
-        .add_systems(FixedUpdate, drive_controllers)
+        .add_systems(FixedUpdate, (drive_controllers, predict_contacts).chain())
         .add_systems(FixedLast, detect_breakdown);
     app.finish();
     app.cleanup();
@@ -85,6 +86,33 @@ pub(crate) fn step(app: &mut App, held: &BTreeSet<&str>) -> Result<Vec<Event>, B
         .iter()
         .filter_map(|it| contact_event(world, it.collider1, it.collider2));
     Ok(events.collect())
+}
+
+/// Avian sweeps only dynamic bodies. Use its default speed cutoff (half the smallest
+/// half-extent per step) for moving walls, so ordinary contacts keep their timing.
+fn predict_contacts(
+    mut commands: Commands,
+    bodies: Query<
+        (Entity, &RigidBody, &LinearVelocity, Has<SpeculativeCcd>),
+        Changed<LinearVelocity>,
+    >,
+    solids: Query<(&Shape, &Transform), Without<Sensor>>,
+) {
+    for (entity, body, velocity, enabled) in &bodies {
+        if !body.is_kinematic() {
+            continue;
+        }
+        let Ok((shape, transform)) = solids.get(entity) else {
+            continue;
+        };
+        let extent = (shape.size * transform.scale).min_element();
+        let fast = velocity.length() > extent * 0.25 * STEPS_PER_SECOND as f32;
+        if fast && !enabled {
+            commands.entity(entity).insert(SpeculativeCcd::MAX);
+        } else if !fast && enabled {
+            commands.entity(entity).remove::<SpeculativeCcd>();
+        }
+    }
 }
 
 /// No limit on single values can prevent every overflow, because it takes several bodies to cause
